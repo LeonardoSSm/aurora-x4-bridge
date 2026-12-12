@@ -21,6 +21,8 @@ Pesquisa (fontes e versões em `docs/feasibility-matrix.md`):
 2. **Live é um adaptador opcional, desligado por padrão**, implementado só no C02 e só se o protocolo isolado
    (`docs/live-test-protocol.md`) mostrar resultado aceitável para o PO quanto a `modified`.
 3. Fallback live sem mods: observar novos autosaves/quicksaves (somente leitura) — freshness = intervalo de autosave.
+   **Suspenso** (homologação do C01, ADR 0007): ler saves ativos pode interferir no save do jogo no Windows. Só
+   depois de o C02 validar uma estratégia sem bloqueio, em campanha descartável e com autorização do PO.
 4. Os dois adaptadores emitem os mesmos contratos (ADR 0003); `source` diferencia a origem.
 
 ## Consequências

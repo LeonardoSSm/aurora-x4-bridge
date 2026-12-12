@@ -4,7 +4,7 @@
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SaveExtractor, readSaveSnapshot } from '../src/index.js';
+import { DEFAULT_READ_LIMITS, SaveExtractor, readSaveSnapshot } from '../src/index.js';
 import { SYNTHETIC, makeTmp } from './helpers.js';
 
 let tmp: { dir: string; cleanup: () => Promise<void> };
@@ -16,7 +16,7 @@ afterAll(async () => tmp.cleanup());
 describe('P1 — unidade do saldo não confirmada: raw preservado, nada tratado como centavos', () => {
   it('player.money e factionAccount expõem raw com unidade desconhecida e amountCents null', async () => {
     const s = await readSaveSnapshot(SYNTHETIC);
-    expect(s.schemaVersion).toBe('aurora-x4.snapshot/0.2');
+    expect(s.schemaVersion).toBe('aurora-x4.snapshot/0.3');
     for (const m of [s.player.money, s.player.factionAccount]) {
       expect(m).toEqual({ raw: '123456789', unit: 'unknown', likelyUnit: 'credits', amountCents: null });
     }
@@ -42,7 +42,7 @@ describe('memória retida independe de entradas que não usamos (comentário Cod
     const gc = globalThis.gc;
     expect(gc, 'teste requer node --expose-gc').toBeTypeOf('function');
     if (!gc) return;
-    const x = new SaveExtractor({ maxDepth: 64, maxShips: 10, maxExtensions: 1000 });
+    const x = new SaveExtractor({ ...DEFAULT_READ_LIMITS, maxDepth: 64, maxShips: 10, maxExtensions: 1000 });
     x.onOpen('savegame', {});
     x.onOpen('stats', {});
     gc();

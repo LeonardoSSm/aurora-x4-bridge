@@ -35,7 +35,7 @@ async function writeTmp(name: string, content: string | Buffer): Promise<string>
 describe('extração sobre fixture sintética', () => {
   it('extrai metadados, dinheiro, naves e cross-checks', async () => {
     const s = await readSaveSnapshot(SYNTHETIC, { now: () => new Date('2026-01-01T00:00:00Z') });
-    expect(s.schemaVersion).toBe('aurora-x4.snapshot/0.2');
+    expect(s.schemaVersion).toBe('aurora-x4.snapshot/0.3');
     expect(s.kind).toBe('snapshot');
     expect(s.freshness).toEqual({ kind: 'snapshot', gameTimeMs: '12345678', savedAt: new Date(1797000000 * 1000).toISOString() });
     expect(s.campaign).toMatchObject({
@@ -69,7 +69,9 @@ describe('extração sobre fixture sintética', () => {
     });
     expect(s.ships[1]?.name).toBeNull();
     expect(s.ships[3]?.sectorMacro).toBe('cluster_01_sector001_macro');
-    expect(s.crossChecks.every((c) => c.ok === true)).toBe(true);
+    // C00 checks pass; economy checks without a money log are "not checkable" (null), never false.
+    expect(s.crossChecks.slice(0, 4).every((c) => c.ok === true)).toBe(true);
+    expect(s.crossChecks.some((c) => c.ok === false)).toBe(false);
     expect(s.warnings).toEqual([]);
 
     // Privacy: player/save names are never emitted.

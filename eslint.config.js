@@ -27,7 +27,9 @@ export default tseslint.config(
     },
   },
   {
+    // Tests may write temp files and spawn a second process (to prove the reader never blocks the
+    // game's writes). Production code under src/ keeps both restrictions.
     files: ['**/test/**/*.ts'],
-    rules: { 'no-restricted-properties': 'off' },
+    rules: { 'no-restricted-properties': 'off', 'no-restricted-imports': 'off' },
   },
 );

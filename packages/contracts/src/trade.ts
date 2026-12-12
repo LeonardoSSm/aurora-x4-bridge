@@ -105,6 +105,17 @@ export interface Gap {
   reason: 'history-truncated' | 'reload';
 }
 
+export type LedgerErrorCode = 'CAMPAIGN_MISMATCH' | 'MIXED_CAMPAIGNS' | 'STALE_SESSION';
+
+export class LedgerError extends Error {
+  readonly code: LedgerErrorCode;
+  constructor(code: LedgerErrorCode, message: string) {
+    super(message);
+    this.name = 'LedgerError';
+    this.code = code;
+  }
+}
+
 /**
  * In-memory reference ledger that pins down the dedup and rollback semantics with tests.
  * Persistence (SQLite) is C03; this class is not meant for production use.
@@ -114,11 +125,16 @@ export class TradeLedger {
   readonly #gaps: Gap[] = [];
   /** Every session belongs to exactly one campaign; rollback never crosses campaigns. */
   readonly #sessionCampaign = new Map<string, string>();
+  /** Sessions of a campaign that a later reload replaced: their reads describe a timeline that no longer exists. */
+  readonly #staleSessions = new Set<string>();
 
   #bindSession(sessionId: string, campaignId: string): void {
     const bound = this.#sessionCampaign.get(sessionId);
     if (bound !== undefined && bound !== campaignId) {
-      throw new Error(`Sessão ${sessionId} já pertence a outra campanha; uma sessão não pode atravessar campanhas.`);
+      throw new LedgerError('CAMPAIGN_MISMATCH', `Sessão ${sessionId} já pertence a outra campanha; uma sessão não pode atravessar campanhas.`);
+    }
+    if (this.#staleSessions.has(sessionId)) {
+      throw new LedgerError('STALE_SESSION', `Sessão ${sessionId} foi substituída por um carregamento de save desta campanha; eventos dela são recusados.`);
     }
     this.#sessionCampaign.set(sessionId, campaignId);
   }
@@ -126,9 +142,12 @@ export class TradeLedger {
   /** Ingests one read. Returns how many events were new (re-observed ids are ignored or revived). */
   ingest(read: { sessionId: string; source: TradeSource; observedAt: string; trades: readonly TradeObservation[] }): { added: number; duplicates: number; revived: number } {
     const campaigns = new Set(read.trades.map((t) => t.campaignId));
-    if (campaigns.size > 1) throw new Error('Um lote de ingestão não pode misturar campanhas.');
+    if (campaigns.size > 1) throw new LedgerError('MIXED_CAMPAIGNS', 'Um lote de ingestão não pode misturar campanhas.');
     const [campaignId] = campaigns;
     if (campaignId !== undefined) this.#bindSession(read.sessionId, campaignId);
+    else if (this.#staleSessions.has(read.sessionId)) {
+      throw new LedgerError('STALE_SESSION', `Sessão ${read.sessionId} foi substituída por um carregamento de save; eventos dela são recusados.`);
+    }
     let added = 0;
     let duplicates = 0;
     let revived = 0;
@@ -159,9 +178,17 @@ export class TradeLedger {
    * A save of `campaignId` was loaded: game time jumps back to `loadedGameTimeMs`. Everything of that
    * campaign observed after that instant in earlier sessions did not happen in the loaded timeline and is
    * superseded (kept for audit). Events of other campaigns are never touched.
+   *
+   * Boundary: an event at exactly `loadedGameTimeMs` is part of the loaded save and stays active; only
+   * `t > loadedGameTimeMs` is superseded. Re-ingesting the loaded save reconciles by `eventId`
+   * (those events count as duplicates). Every other session of the campaign becomes stale: later
+   * ingestion from it is refused with STALE_SESSION.
    */
   reload(campaignId: string, newSessionId: string, loadedGameTimeMs: Int64String): number {
     this.#bindSession(newSessionId, campaignId);
+    for (const [session, campaign] of this.#sessionCampaign) {
+      if (campaign === campaignId && session !== newSessionId) this.#staleSessions.add(session);
+    }
     const cut = BigInt(loadedGameTimeMs);
     let count = 0;
     let maxSeen = -1n;

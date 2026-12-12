@@ -36,7 +36,7 @@ savegame
 └── signature
 ```
 
-## Paths usados pelo leitor do C00
+## Paths usados pelo leitor (C00; os do C01 estão nas seções seguintes)
 
 | Campo do snapshot | Path | Observação |
 | --- | --- | --- |
@@ -56,8 +56,8 @@ Atributos de `component` de nave observados: `class macro connection name code o
 (+ campos de combate e drones). IDs no formato `[0x25d7f]` (hex, convertido para decimal sem sinal).
 
 No save real: 12 naves do jogador (8 `ship_m`, 3 `ship_s`, 1 `ship_l`) — **igual** a `stat ships_owned=12`.
-Também há 1 `component[@class=station][@owner=player]` enquanto `stat stations_owned=0` e
-`station_modules_constructed=8`: indício de estação em construção. Estações não são extraídas no C00.
+Também há 1 `component[@class=station][@owner=player]` com `stat stations_owned=0`. No C01 confirmou-se que é um
+canteiro de obras (`state="construction"`; ver "Estações" abaixo).
 
 ## Unidade monetária
 
@@ -101,21 +101,112 @@ Nos quicksaves inspecionados, `money="17493046"` e `money="18145258"` ⇒ provav
 centavos. Quando o PO confirmar a UI de um save inspecionado, `PLAYER_MONEY_UNIT` passa a `'credits'` e
 `amountCents = raw × 100` via BigInt (`creditsToCents`, com verificação de estouro de int64).
 
-## Trades no save (insumo do C01, não parseado no C00)
+## Economia (`economylog`) — usada no C01
 
-`savegame/economylog/entries[@type=trade]/log`:
+Inspeção de 2026-12-12 sobre duas cópias de quicksaves da mesma campanha (1º e 2º save; 2º mais recente). Os
+números abaixo vêm do 2º save, com o 1º entre parênteses quando difere.
+
+| grupo `entries@type` | entradas `log` | uso no C01 |
+| --- | --- | --- |
+| `trade` | 718 (675) | lido: `economy.trades`, receita por ativo |
+| `money` | 2.201 (2.083), mais 3 `condensed` | lido: saldo após o evento, vínculo com trades |
+| `cargo` | 912.635, mais 23.409 `condensed` | lido e descartado (`unsupported`) |
+| `tradeoffer` | 752.509, mais 22.909 `condensed` | lido e descartado (`unsupported`) |
+
+Também existe `economylog/removed/object` (objetos destruídos), que não é usado.
+
+### `entries[@type=trade]/log`
 
 ```
 <log time="29205.477" type="trade" ware="ore" buyer="[0x…]" seller="[0x…]" price="5535" v="980" b="8480" bmax="10000"/>
 ```
 
-Mapeamento proposto para o contrato `trade-event`: `time`→`gameTimeMs`, `ware`, `buyer`→`buyerId`, `seller`→`sellerId`,
-`price`→`unitPriceCents` (verificado), `v`→`quantity` (coerente: Σ `price × v` dos trades retidos fica abaixo de
-`stat trade_value` em créditos nos dois quicksaves; confirmar no C01).
-`b`/`bmax` têm semântica desconhecida (hipótese: estoque do comprador / máximo) e **não** entram no contrato.
-Não há identificador de transação: daí a regra de `occurrence` em `docs/contracts/trade-event.md`.
+| atributo | significado | status |
+| --- | --- | --- |
+| `time` | tempo de jogo em segundos decimais (→ `gameTimeMs`) | verificado |
+| `price` | preço unitário em **centavos** | verificado (wares.xml ×100) |
+| `v` | quantidade | verificado (as variações de saldo do log `money` = `price × v`) |
+| `buyer`, `seller` | ids de objeto `[0x…]` | verificado |
+| `b`, `bmax` | desconhecido (hipótese: estoque do comprador / máximo) | não usado |
 
-## Desconhecido / não suportado no C00
+No 2º save, 700 trades têm uma nave do jogador como vendedora e 18 têm o buildstorage do jogador como comprador.
 
-Estações, módulos, cargas, receita por nave, ordens, tripulação, relações, missões, e todos os grupos `economylog`
-exceto a verificação de unidade acima. O snapshot lista esses itens em `fields` com `status: "unsupported"`.
+### `entries[@type=money]/log`
+
+```
+<log time="…" type="trade" owner="[0x…]" v="…" partner="[0x…]" tradeentry="17"/>
+```
+
+| atributo | significado | status |
+| --- | --- | --- |
+| `owner` | objeto cuja conta mudou (nave, buildstorage ou a entidade do jogador, `component[@class=player]`) | verificado |
+| `v` | **saldo do owner após o evento**, em centavos truncados a créditos inteiros; ausente = 0 | verificado (abaixo) |
+| `type` | `trade`, `orderqueue_remove`, `transfer`, `script_add` (únicos observados) | observado |
+| `tradeentry` | índice **1-based** no grupo `trade` | verificado: 718/718 (675/675) |
+
+Verificação de `v`. A variação do saldo do owner (`v` atual − `v` anterior do mesmo owner) é igual a `price × v`
+do trade vinculado, de forma exata ou truncada para baixo ao crédito inteiro:
+
+| save | exata | truncada | outras |
+| --- | --- | --- | --- |
+| 2º | 199 | 519 | 0 |
+| 1º | 181 | 494 | 0 |
+
+Daí a tolerância de 99¢ por trade no cross-check `creditado ≈ bruto`. O 1º lançamento retido de cada owner não
+tem saldo anterior conhecido (o log é uma janela) e não é creditado: 7 vínculos em cada save.
+
+Alguns saldos de naves (`account@amount`) existem, mas o id da conta se repete entre naves, provavelmente
+espelhando a conta do jogador. Por isso não são usados.
+
+## Estações — usadas no C01
+
+```
+component[@class=station][@owner=player]  @id @code @name @macro @state
+├── construction/sequence/entry @macro          plano (5 entradas no 2º save; 1 no 1º)
+├── listeners/listener @listener                → id do buildstorage do jogador
+├── account @id @own                            sem amount: a estação não tem saldo próprio no save
+└── connections/connection/component @class @macro @state     módulos
+```
+
+- **2º save:** 9 módulos (controlroom 1, dockarea 1, production 1 com `state="construction"`, storage 3,
+  navcontext 3). A estação não tem `@state`, e `stat stations_owned = 1`.
+- **1º save:** a estação tem `state="construction"` e 2 módulos (controlroom, dockarea), todos em construção, com
+  `stat stations_owned = 0`. Conclusão em 2 observações: **canteiro de obras não entra na stat**.
+- O **buildstorage** (`component[@class=buildstorage][@owner=player]`) não fica dentro da estação: é um componente
+  irmão na mesma zona. Ele é referenciado por `listeners/listener@listener` da estação (e por 176 `@component` de
+  conexões dos módulos). Sua `account@amount` existe (`own="1"`).
+
+## Unidade do saldo — evidência interna nova (C01)
+
+As duas medições abaixo são independentes de `player@money`:
+
+1. **`price` está em centavos** (wares.xml ×100).
+2. **O `v` do log `money` está na mesma unidade** (variações = `price × v` do trade vinculado).
+
+Cruzando com o saldo:
+
+| save | último `v` da entidade do jogador no log `money` | `player@money` | relação |
+| --- | --- | --- | --- |
+| 1º | 1.749.304.600 | 17.493.046 | exatamente ×100 |
+| 2º | 1.814.525.800 | 18.145.258 | exatamente ×100 |
+
+O mesmo vale para o buildstorage: o último `v` dele é igual a `account@amount` × 100.
+
+Isso **sustenta fortemente** que `player@money` e `account@amount` estão em **créditos**. A cadeia depende de uma
+premissa: o último lançamento do log `money` reflete o saldo no momento do save, sem movimentação posterior. Ela
+valeu nos dois saves.
+
+Mesmo assim, conforme a instrução do ciclo ("sem conversões monetárias não confirmadas"), o leitor continua
+emitindo `unit: "unknown"` e `amountCents: null`. Os dois cross-checks `hipótese créditos: …` só registram a
+evidência. **A decisão de ativar `amountCents` é da Aurora/PO.**
+
+## Desconhecido / não suportado no C01
+
+Estes itens aparecem em `fields` com `status: "unsupported"`:
+
+- carga das naves, ordens, tripulação, relações, missões;
+- grupos `cargo` e `tradeoffer`;
+- `b`/`bmax` dos trades;
+- saldo da estação;
+- ware produzido por módulo (não é deduzido do nome do macro);
+- lucro (só receita bruta).

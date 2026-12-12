@@ -9,6 +9,7 @@ import { gzipSync } from 'node:zlib';
 export const FIXTURES = fileURLToPath(new URL('../../../fixtures/', import.meta.url));
 export const SYNTHETIC = path.join(FIXTURES, 'synthetic-save.xml');
 export const MINIMAL = path.join(FIXTURES, 'synthetic-save-minimal.xml');
+export const C01 = path.join(FIXTURES, 'synthetic-save-c01.xml');
 
 export async function makeTmp(): Promise<{ dir: string; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'aurora-x4-test-'));

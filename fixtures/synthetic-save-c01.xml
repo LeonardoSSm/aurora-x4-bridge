@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SINTÉTICO (C01). Estrutura espelha paths observados em saves X4 9.00 (ver docs/save-schema-x4-9.00.md); todos os valores são inventados.
+     Valores esperados (calculados à mão) estão em packages/save-reader/test/economy.test.ts. -->
+<savegame>
+<info>
+<save name="Fixture C01" date="1797000000"/>
+<game id="X4" version="900" build="634655" modified="0" time="3000.5" original="900" originalbuild="634655" start="x4ep1_gamestart_tutorial" guid="00000000-0000-4000-8000-0000000000c1"/>
+<player name="Fixture Pilot" money="250000"/>
+<patches/>
+</info>
+<universe>
+<factions>
+<faction id="player">
+<account id="[0x10c]" amount="250000"/>
+</faction>
+</factions>
+<component class="galaxy" macro="xu_ep2_universe_macro" connection="galaxy" id="[0x1]">
+<connections>
+<connection connection="cluster_01_connection">
+<component class="cluster" macro="cluster_01_macro" connection="galaxy" id="[0x2]">
+<connections>
+<connection connection="cluster_01_sector001_connection">
+<component class="sector" macro="cluster_01_sector001_macro" connection="cluster" id="[0x3]">
+<connections>
+<connection connection="zone001_connection">
+<component class="zone" macro="tempzone" connection="sector" id="[0x4]">
+<connections>
+<connection connection="ships">
+<component class="ship_m" macro="ship_arg_m_miner_solid_01_a_macro" connection="space" name="Miner A" code="FIX-101" owner="player" id="[0x1001]">
+<connections>
+<connection connection="cockpit">
+<component class="cockpit" macro="cockpit_gen_m_01_macro" connection="cockpit" owner="player" id="[0x1011]">
+<connections>
+<connection connection="player">
+<component class="player" macro="character_player_macro" connection="player" owner="player" id="[0x6dd60]"/>
+</connection>
+</connections>
+</component>
+</connection>
+</connections>
+</component>
+</connection>
+<connection connection="ships">
+<component class="ship_m" macro="ship_arg_m_miner_solid_01_a_macro" connection="space" name="Miner B" code="FIX-102" owner="player" id="[0x1002]"/>
+</connection>
+<connection connection="ships">
+<component class="ship_m" macro="ship_arg_m_trans_container_01_a_macro" connection="space" name="Trader C" code="FIX-103" owner="player" id="[0x1003]"/>
+</connection>
+<connection connection="stations">
+<component class="station" macro="station_gen_factory_base_01_macro" connection="space" name="Fixture Factory" code="FIX-201" owner="player" id="[0x2001]">
+<listeners>
+<listener listener="[0x2100]" event="whatever"/>
+</listeners>
+<construction>
+<sequence>
+<entry id="1" index="1" macro="dockarea_arg_m_station_01_lowtech_macro"/>
+<entry id="2" index="2" macro="prod_gen_energycells_macro"/>
+<entry id="3" index="3" macro="storage_arg_m_solid_01_macro"/>
+<entry id="4" index="4" macro="storage_arg_m_solid_01_macro"/>
+</sequence>
+</construction>
+<account id="[0x2002]" own="0"/>
+<connections>
+<connection connection="controlroom">
+<component class="controlroom" macro="controlroom_gen_01_macro" connection="space" owner="player" id="[0x2010]"/>
+</connection>
+<connection connection="mod_1">
+<component class="dockarea" macro="dockarea_arg_m_station_01_lowtech_macro" connection="space" owner="player" id="[0x2011]">
+<connections>
+<connection connection="bay">
+<component class="dockingbay" macro="dockingbay_arg_s_01_macro" connection="bay" id="[0x2020]"/>
+</connection>
+</connections>
+</component>
+</connection>
+<connection connection="mod_2">
+<component class="production" macro="prod_gen_energycells_macro" connection="space" owner="player" id="[0x2012]"/>
+</connection>
+<connection connection="mod_3">
+<component class="storage" macro="storage_arg_m_solid_01_macro" connection="space" owner="player" id="[0x2013]"/>
+</connection>
+</connections>
+</component>
+</connection>
+<connection connection="stations">
+<component class="buildstorage" macro="buildstorage_gen_macro" connection="space" code="FIX-202" owner="player" id="[0x2100]">
+<account id="[0x2101]" amount="93822" own="1"/>
+</component>
+</connection>
+<connection connection="stations">
+<component class="buildstorage" macro="buildstorage_gen_macro" connection="space" code="NPC-202" owner="argon" id="[0x3100]"/>
+</connection>
+<connection connection="stations">
+<component class="station" macro="station_arg_tradestation_01_macro" connection="space" name="NPC Trade Station" code="NPC-301" owner="argon" id="[0x3001]"/>
+</connection>
+</connections>
+</component>
+</connection>
+</connections>
+</component>
+</connection>
+</connections>
+</component>
+</connection>
+</connections>
+</component>
+</universe>
+<economylog>
+<entries type="cargo" condensed="1">
+<log time="0" owner="[0x3001]" ware="ore" v="98340" t2="10800" v2="41280"/>
+</entries>
+<entries type="cargo">
+<log time="900.5" type="consume" owner="[0x3001]" ware="ore" v="650" t2="905" v2="590"/>
+<log time="901"/>
+</entries>
+<entries type="tradeoffer" condensed="1">
+<log time="0" type="buyoffer" owner="[0x3001]" ware="ore" price="5500" v="70" t2="10800" price2="0" v2="0"/>
+</entries>
+<entries type="tradeoffer">
+<log time="900.5" type="buyoffer" owner="[0x3001]" ware="ore" price="5524" v="20" max="670" t2="905" price2="5600" v2="80"/>
+</entries>
+<entries type="trade">
+<log time="1000.5" type="trade" ware="ore" buyer="[0x3001]" seller="[0x1001]" price="5535" v="980" b="8480" bmax="10000"/>
+<log time="1500.25" type="trade" ware="ore" buyer="[0x3001]" seller="[0x1001]" price="5494" v="980" b="8500" bmax="10000"/>
+<log time="2000" type="trade" ware="energycells" buyer="[0x1003]" seller="[0x3001]" price="1600" v="500" b="100" bmax="5000"/>
+<log time="2500" type="trade" ware="energycells" buyer="[0x3001]" seller="[0x1003]" price="2100" v="500" b="600" bmax="5000"/>
+<log time="2600" type="trade" ware="hullparts" buyer="[0x2100]" seller="[0x3001]" price="15240" v="20" b="20" bmax="500"/>
+<log time="2700" type="trade" ware="ore" buyer="[0x3001]" seller="[0x9999]" price="5000" v="100" b="9000" bmax="10000"/>
+</entries>
+<entries type="money" condensed="1">
+<log time="0" owner="[0x6dd60]" v="6154460" t2="10800" v2="36711000"/>
+</entries>
+<entries type="money">
+<log time="1000.5" type="trade" owner="[0x1001]" v="5424300" partner="[0x3001]" tradeentry="1"/>
+<log time="1002" type="orderqueue_remove" owner="[0x6dd60]" v="10424300" partner="[0x1001]"/>
+<log time="1002" type="orderqueue_remove" owner="[0x1001]"/>
+<log time="1500.25" type="trade" owner="[0x1001]" v="5384100" partner="[0x3001]" tradeentry="2"/>
+<log time="1502" type="orderqueue_remove" owner="[0x6dd60]" v="15808400" partner="[0x1001]"/>
+<log time="1502" type="orderqueue_remove" owner="[0x1001]"/>
+<log time="1900" type="transfer" owner="[0x6dd60]" v="14808400" partner="[0x1003]"/>
+<log time="1900" type="transfer" owner="[0x1003]" v="1000000" partner="[0x6dd60]"/>
+<log time="2000" type="trade" owner="[0x1003]" v="200000" partner="[0x3001]" tradeentry="3"/>
+<log time="2500" type="trade" owner="[0x1003]" v="1250000" partner="[0x3001]" tradeentry="4"/>
+<log time="2550" type="transfer" owner="[0x6dd60]" v="5121400" partner="[0x2100]"/>
+<log time="2550" type="transfer" owner="[0x2100]" v="9687000" partner="[0x6dd60]"/>
+<log time="2600" type="trade" owner="[0x2100]" v="9382200" partner="[0x3001]" tradeentry="5"/>
+<log time="2650" type="trade" owner="[0x1001]" partner="[0x3001]" tradeentry="99"/>
+<log time="2900" type="script_add" owner="[0x6dd60]" v="25000000"/>
+</entries>
+</economylog>
+<stats>
+<stat id="money_player" value="250000"/>
+<stat id="ships_owned" value="3"/>
+<stat id="stations_owned" value="1"/>
+<stat id="trades_executed" value="9"/>
+</stats>
+</savegame>
