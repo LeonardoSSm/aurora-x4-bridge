@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: 22 }
+          - { os: ubuntu-latest, node: 24 }
+          - { os: windows-latest, node: 24 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - name: CLI smoke test (fixture sintética)
+        shell: bash
+        run: |
+          node apps/collector/dist/cli.js snapshot --save fixtures/synthetic-save.xml --allow-root fixtures > snapshot.json
+          node -e "const r=JSON.parse(require('fs').readFileSync('snapshot.json','utf8')); if(!r.ok||r.snapshot.ships.length!==4||r.snapshot.campaign.modified!==false) process.exit(1)"
+          set +e; node apps/collector/dist/cli.js snapshot --save fixtures/nao-existe.xml > err.json; code=$?; set -e
+          test "$code" = "2"
+          grep -q '"NOT_FOUND"' err.json
+
+  no-sensitive-files:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nenhum save real, dump ou arquivo grande versionado
+        run: |
+          set -euo pipefail
+          bad=$(git ls-files | grep -Ei '\.(gz|sav|dmp|log)$|debuglog' || true)
+          if [ -n "$bad" ]; then echo "Arquivos proibidos versionados:"; echo "$bad"; exit 1; fi
+          big=$(git ls-files -z | xargs -0 -I{} find {} -maxdepth 0 -size +512k || true)
+          if [ -n "$big" ]; then echo "Arquivos > 512 KiB versionados:"; echo "$big"; exit 1; fi
+          # Caminhos absolutos de usuário (Windows/Linux/macOS) não devem aparecer em arquivos versionados.
+          if git grep -nIE '[A-Za-z]:\\\\?Users\\\\?[A-Za-z0-9._-]+\\\\?|/home/[a-z0-9._-]+/|/Users/[A-Za-z0-9._-]+/' -- . ':!pnpm-lock.yaml' ':!.github/workflows/ci.yml'; then
+            echo "Caminho pessoal encontrado"; exit 1
+          fi

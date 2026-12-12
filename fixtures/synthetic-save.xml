@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SINTÉTICO. Estrutura espelha paths observados em um save X4 9.00 (ver docs/save-schema-x4-9.00.md); todos os valores são inventados. -->
+<savegame>
+<info>
+<save name="Fixture Save" date="1797000000"/>
+<game id="X4" version="900" build="634655" modified="0" time="12345.678" code="1000001" original="900" originalbuild="634655" start="x4ep1_gamestart_tutorial" seed="1" guid="00000000-0000-4000-8000-000000000001"/>
+<player name="Fixture Pilot" location="{20004,290021}" money="123456789"/>
+<patches>
+<patch extension="ego_dlc_split" version="900" name="Split Vendetta"/>
+<patch extension="ego_dlc_boron" version="900" name="Kingdom End"/>
+<history>
+<patch extension="ego_dlc_split" version="900" name="Split Vendetta"/>
+<patch extension="ego_dlc_boron" version="900" name="Kingdom End"/>
+</history>
+</patches>
+</info>
+<universe>
+<factions>
+<faction id="argon">
+<relations>
+<relation faction="player" relation="0.1"/>
+</relations>
+<account id="[0x100]" amount="999999999999"/>
+</faction>
+<faction id="player">
+<relations>
+<relation faction="argon" relation="0.1"/>
+</relations>
+<licences>
+<licence type="generaluseship" factions="argon"/>
+</licences>
+<account id="[0x10c]" amount="123456789"/>
+</faction>
+</factions>
+<jobs/>
+<component class="galaxy" macro="xu_ep2_universe_macro" connection="galaxy" code="AAA-000" id="[0x1]">
+<connections>
+<connection connection="cluster_01_connection">
+<component class="cluster" macro="cluster_01_macro" connection="galaxy" code="AAA-001" id="[0x2]">
+<connections>
+<connection connection="cluster_01_sector001_connection">
+<component class="sector" macro="cluster_01_sector001_macro" connection="cluster" code="AAA-002" id="[0x3]">
+<connections>
+<connection connection="zone001_connection">
+<component class="zone" macro="tempzone" connection="sector" code="AAA-003" id="[0x4]">
+<connections>
+<connection connection="ships">
+<component class="ship_m" macro="ship_arg_m_miner_solid_01_a_macro" connection="space" name="Aurora Miner 01" code="FIX-001" owner="player" knownto="player" spawntime="100.5" id="[0x25d7f]">
+<connections>
+<connection connection="con_engine_01">
+<component class="engine" macro="engine_arg_m_allround_01_mk1_macro" connection="con_engine_01" id="[0x25d80]"/>
+</connection>
+</connections>
+</component>
+</connection>
+<connection connection="ships">
+<component class="ship_m" macro="ship_arg_m_miner_solid_01_a_macro" connection="space" code="FIX-002" owner="player" knownto="player" id="[0x25e6d]"/>
+</connection>
+<connection connection="ships">
+<component class="ship_s" macro="ship_arg_s_fighter_02_a_macro" connection="space" name="NPC Fighter" code="NPC-001" owner="argon" id="[0x30000]"/>
+</connection>
+<connection connection="ships">
+<component class="ship_l" macro="ship_xen_l_terraformer_01_a_macro" connection="space" name="Aurora Carrier" code="FIX-003" owner="player" knownto="player" id="[0x647d4]">
+<connections>
+<connection connection="dockarea">
+<component class="dockarea" macro="dockarea_gen_l_01_macro" connection="dock" id="[0x647d5]">
+<connections>
+<connection connection="docked">
+<component class="ship_s" macro="ship_xen_s_heavyfighter_01_a_macro" connection="dock" name="Aurora Docked Fighter" code="FIX-004" owner="player" knownto="player" id="[0x6dd58]"/>
+</connection>
+</connections>
+</component>
+</connection>
+</connections>
+</component>
+</connection>
+<connection connection="stations">
+<component class="station" macro="station_pla_headquarters_base_01_macro" connection="space" name="Nexus Industrial" code="FIX-900" owner="player" id="[0x70000]"/>
+</connection>
+</connections>
+</component>
+</connection>
+</connections>
+</component>
+</connection>
+</connections>
+</component>
+</connection>
+</connections>
+</component>
+</universe>
+<economylog>
+<entries type="trade">
+<log time="12000.1" type="trade" ware="ore" buyer="[0x82b02]" seller="[0x25d7f]" price="5535" v="980" b="8480" bmax="10000"/>
+<log time="12000.1" type="trade" ware="ore" buyer="[0x82b02]" seller="[0x25d7f]" price="5535" v="980" b="8480" bmax="10000"/>
+</entries>
+</economylog>
+<stats>
+<stat id="time_total" value="12345.678"/>
+<stat id="money_player" value="123456789"/>
+<stat id="ships_owned" value="4"/>
+<stat id="stations_owned" value="1"/>
+</stats>
+<signature>SYNTHETIC-NOT-A-REAL-SIGNATURE</signature>
+</savegame>
