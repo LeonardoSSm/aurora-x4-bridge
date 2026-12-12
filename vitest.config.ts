@@ -8,6 +8,7 @@ export default defineConfig({
     alias: {
       '@aurora-x4/contracts': src('./packages/contracts/src/index.ts'),
       '@aurora-x4/save-reader': src('./packages/save-reader/src/index.ts'),
+      '@aurora-x4/log-ingest': src('./packages/log-ingest/src/index.ts'),
     },
   },
   test: {

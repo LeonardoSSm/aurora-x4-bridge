@@ -5,7 +5,8 @@
     "rootDir": ".",
     "paths": {
       "@aurora-x4/contracts": ["./packages/contracts/src/index.ts"],
-      "@aurora-x4/save-reader": ["./packages/save-reader/src/index.ts"]
+      "@aurora-x4/save-reader": ["./packages/save-reader/src/index.ts"],
+      "@aurora-x4/log-ingest": ["./packages/log-ingest/src/index.ts"]
     }
   },
   "include": ["apps/*/src", "apps/*/test", "packages/*/src", "packages/*/test", "vitest.config.ts", "eslint.config.js"],

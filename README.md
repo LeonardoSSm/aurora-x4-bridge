@@ -84,12 +84,54 @@ Exit codes:
 | `3` | arquivo inválido, limite, ou save alterado durante a leitura |
 | `1` | interno |
 
+### Logs sintéticos (C02.1)
+
+`aurora-x4-collector logs` acompanha um arquivo de log por offset. Ele grava um checkpoint local e entrega trades
+do protocolo **proposto** `AURORA-X4|v1` (`docs/contracts/log-ingest.md`). No C02.1 o comando aceita **somente
+logs sintéticos**: o transporte `game-log` é recusado, `--synthetic` é obrigatório e o resultado traz
+`evidence: "synthetic"`. `--synthetic` é uma declaração de quem executa, não prova de origem: o comando não tem como
+distinguir um arquivo sintético de um log real. Não aponte o comando para o log real do jogo; isso pertence ao C02.2,
+que depende de autorização do PO.
+
+```powershell
+$state = "$env:LOCALAPPDATA\aurora-x4\state"   # fora do repositório e fora da pasta do log
+node apps/collector/dist/cli.js logs --synthetic --log .\meu-log-sintetico.txt --state-dir $state --pretty
+# depois de processar as entregas até o seq N (lastSeq do resultado):
+node apps/collector/dist/cli.js logs --synthetic --log .\meu-log-sintetico.txt --state-dir $state --ack N
+```
+
+- Só linhas completas são consumidas. Truncamento, regravação e rotação abrem uma geração nova e uma lacuna
+  explícita.
+- Campanha e sessão vêm só de uma linha `session`, nunca do nome do arquivo.
+- Linhas rejeitadas vão para a quarentena, com o motivo.
+- Cada efeito (trade, quarentena, lacuna, `session-reload`) é uma entrega numerada (`seq`), gravada junto com o
+  checkpoint. Toda execução emite todas as entregas pendentes até o `--ack`. Ler o stdout não confirma nada.
+- A entrega é **pelo menos uma vez**. Deduplique por `seq` só dentro do mesmo checkpoint e, entre execuções, trades
+  por `eventId`.
+- O ACK é **cumulativo**: envie `--ack N` só depois de ter persistido tudo até `N`.
+- Um coletor por checkpoint: um segundo recebe `CHECKPOINT_LOCKED` (exit `3`); uma escrita concorrente sem lock dá
+  `CHECKPOINT_CONFLICT`.
+- Checkpoint corrompido gera exit `3`; `--reset-corrupt-checkpoint` recomeça, preserva uma cópia e registra a lacuna.
+
+**Homologado com restrições** (ADR 0008): só logs sintéticos, em ambiente local confiável, com um escritor e
+checkpoint íntegro. Em particular:
+
+- O reset recomeça o `seq` em 1. Não o use se já houve consumidor ou ACK; em vez disso, use um checkpoint novo e
+  reconcilie.
+- `--break-stale-lock` é manutenção exclusiva: não o use com outra instância iniciando.
+- `--max-pending` é um limiar entre lotes, não um teto.
+- A durabilidade cobre falha de processo, não queda de energia.
+- As guardas de caminho não são sandbox.
+- Logs reais, rotação real, comportamento no Windows com o jogo e `modified` **não** estão homologados.
+- Limites e o que não foi medido: `docs/adr/0008-ingestao-incremental-de-logs.md`.
+
 ## Estrutura
 
 ```
-apps/collector          CLI (snapshot com retentativa)
+apps/collector          CLI (snapshot com retentativa; logs sintéticos)
 packages/contracts      contratos versionados: snapshot, trade-event, primitivas int64/centavos/ms
 packages/save-reader    leitor XML/GZIP seguro e somente leitura: estabilidade, limite de token, economia, estações
+packages/log-ingest     ingestão incremental de logs: offset, checkpoint, rotação/truncamento, quarentena (C02.1)
 fixtures/               saves SINTÉTICOS que espelham paths reais
 docs/                   arquitetura, ADRs, schema observado, contratos, viabilidade, protocolo live, evidências
 ```
@@ -97,12 +139,13 @@ docs/                   arquitetura, ADRs, schema observado, contratos, viabilid
 ## Documentação
 
 - `docs/architecture.md` — visão, organização, limites de confiança
-- `docs/adr/` — decisões 0001–0007
+- `docs/adr/` — decisões 0001–0008
 - `docs/save-schema-x4-9.00.md` — paths observados no save real e unidade monetária
-- `docs/contracts/` — saída da CLI e contrato de trade incremental (dedup, rollback, lacunas)
+- `docs/contracts/` — saída da CLI, contrato de trade incremental (dedup, rollback, lacunas) e ingestão de logs
 - `docs/feasibility-matrix.md` — o que foi verificado, pesquisado, hipótese ou pendente
-- `docs/live-test-protocol.md` — teste isolado de Lua Log API / Extra UI API (não executado)
-- `docs/evidence/c00-evidence.md`, `docs/evidence/c01-evidence.md` — comandos executados e resultados
+- `docs/live-test-protocol.md` — perguntas e critérios do teste isolado de Lua Log API / Extra UI API (não executado)
+- `docs/c02-2-protocolo-experimental.md` — protocolo do C02.2 (R1, R7, R9), bloqueado até autorização do PO
+- `docs/evidence/c00-evidence.md`, `docs/evidence/c01-evidence.md`, `docs/evidence/c02-evidence.md` — comandos executados e resultados
 
 ## Roadmap
 
@@ -110,7 +153,7 @@ docs/                   arquitetura, ADRs, schema observado, contratos, viabilid
 | --- | --- | --- |
 | C00 | pesquisa, arquitetura, PoC | **homologado** |
 | C01 | economia e receita por nave, estações, leitura consistente do save (coleta de logs transferida para o C02) | **homologado** (offline, cópias estáveis) |
-| C02 | logs do jogo (ingestão incremental), adaptador opcional Extra UI API / Lua Log API, protocolo de leitura concorrente | em definição; testes no jogo só com autorização do PO |
+| C02 | logs do jogo (ingestão incremental), adaptador opcional Extra UI API / Lua Log API, protocolo de leitura concorrente | C02.1 (logs sintéticos) em homologação; C02.2 bloqueado até autorização do PO |
 | C03 | persistência SQLite e inteligência econômica | — |
 | C04 | API REST NestJS e MCP (loopback) | — |
 | C05 | geração/validação de planos industriais XML | — |

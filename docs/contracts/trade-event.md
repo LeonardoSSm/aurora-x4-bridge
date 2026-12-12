@@ -60,7 +60,17 @@ a janela recua um frame e a dedup continua correta para o grupo completo.
    de uma delas, mesmo com lote vazio, é recusada com `LedgerError` código `STALE_SESSION` e não altera o ledger.
    Os outros erros tipados são `CAMPAIGN_MISMATCH` (sessão já vinculada a outra campanha) e `MIXED_CAMPAIGNS`
    (lote com mais de uma campanha). Sessões de outras campanhas não são afetadas.
-5. Trades novos da nova linha do tempo entram normalmente. Um tuplo **idêntico** a um superseded (mesmo instante,
+5. **Linhagem persistida (C02.1, revisão do PR #6; API aditiva, `trade-event/0.1` inalterado):**
+   - `declareSession(sessão, campanha)` registra a sessão antes de qualquer trade (linha `session start`), com as
+     mesmas recusas da ingestão. Assim, uma sessão sem trades também é marcada como antiga por um `reload` posterior.
+   - `lineage()` exporta `{ sessionId, campaignId, stale }` de cada sessão vista.
+   - `restoreLineage(entradas)` as mescla num ledger de outro processo. Uma contradição, com o ledger ou dentro da
+     própria lista, dá `CAMPAIGN_MISMATCH` e nada é mesclado. A staleness só cresce: `stale: false` nunca reabilita
+     uma sessão substituída.
+   - `statusOf(eventId)` devolve `active`, `superseded` ou `null`.
+
+   Testes: `packages/contracts/test/ledger-lineage.test.ts`.
+6. Trades novos da nova linha do tempo entram normalmente. Um tuplo **idêntico** a um superseded (mesmo instante,
    mesmos campos) é indistinguível e é "revivido" sob a nova sessão — decisão deliberada, testada.
 
 ## Histórico limitado e lacunas
