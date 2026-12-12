@@ -142,6 +142,16 @@ A integração simulada **não prova** formato, disponibilidade nem segurança d
 `pnpm install --frozen-lockfile --offline` (exit 0) e `pnpm check` (exit 0; 19 arquivos, 243 testes). No clone,
 o teste que recusa a pasta de estado "dentro deste repositório" usou o `.git` do próprio clone.
 
-## 7. CI
+## 7. CI (verificado)
 
-Preenchido depois do push, com o número da execução e o resultado de cada job.
+Execução 10 do workflow CI (id 49036364433), disparada pelo PR #6 no commit `9b454ce`: **4/4 jobs com sucesso**.
+
+| job | resultado | passo "CLI smoke test (log sintético…)" |
+| --- | --- | --- |
+| check (ubuntu-latest, node 22) | success | success |
+| check (ubuntu-latest, node 24) | success | success |
+| check (windows-latest, node 24) | success | success |
+| no-sensitive-files | success | — |
+
+No Windows da CI, `sharing.test.ts` confirmou o `EPERM` ao substituir por rename o arquivo aberto. No Ubuntu, a
+mesma operação é permitida. O commit seguinte só acrescenta esta seção (documentação) e roda a CI de novo.
