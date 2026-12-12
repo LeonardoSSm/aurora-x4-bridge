@@ -70,7 +70,9 @@ describe('R1 — identidade do arquivo antes e depois da leitura', () => {
     } else {
       expect(renameError).toBeNull();
       expect(r.code).toBe('SAVE_CHANGED_DURING_READ');
-      expect(String(r.details?.['fields'])).toMatch(/caminho/);
+      // Either check may fire first: on Linux the replaced inode loses a link, so its ctime changes and
+      // the descriptor check catches it before the path check (observed in CI, ubuntu).
+      expect(String(r.details?.['fields'])).toMatch(/^(descritor|caminho): /);
     }
   });
 
