@@ -281,3 +281,17 @@ homologação):
 - identidade de época/fluxo no ACK e nas entregas, com testes de ACK atrasado e de reset;
 - quebra de lock com exclusão mútua real;
 - limite de bytes do outbox e limite de linhagem compatível entre gravação e restauração.
+
+## 10. Revisão final do protocolo do C02.2 (não executado)
+
+`docs/c02-2-protocolo-experimental.md` foi revisado para a decisão do PO. Entraram dependências com um gate de
+versão, instalação manual registrada, isolamento da campanha, backup com manifesto, rollback em níveis com gatilhos
+e ensaio obrigatório, critérios de segurança e opções de autorização por fase. A revisão também corrige três pontos
+da versão anterior:
+
+- ela apontava o coletor para um log real com `--synthetic`;
+- tratava o tail com o jogo aberto como parte do R1;
+- presumia que uma conta Windows separada isolava os mods.
+
+**Nada foi executado:** nenhuma extensão instalada, nenhum parâmetro de jogo, nenhum log real aberto, nenhum save
+ativo lido. O C02.2 aguarda a autorização expressa do PO.
