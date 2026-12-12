@@ -36,7 +36,8 @@ function eventWith(ids: { buyerId: unknown; sellerId?: unknown }): Record<string
     source: 'save-economylog',
     observedAt: '2026-01-01T00:00:00Z',
   };
-  return { ...e, buyerId: ids.buyerId, sellerId: ids.sellerId ?? e.sellerId };
+  // `in`, not `??`: an explicit sellerId null must reach the validator as null (C00 review note).
+  return { ...e, buyerId: ids.buyerId, sellerId: 'sellerId' in ids ? ids.sellerId : e.sellerId };
 }
 
 describe('P1 — IDs de objeto são uint64 canônicos (1..2^64-1) ou null', () => {
