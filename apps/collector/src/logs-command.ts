@@ -30,14 +30,18 @@ Opções de logs (C02.1: só o transporte sintético; o transporte game-log não
   --rotated <arquivo>       Onde o arquivo pode estar depois de rotacionado (repetível); sem isso, rotação vira lacuna
   --max-passes <n>          Máximo de lotes nesta execução (padrão ${DEFAULT_MAX_PASSES})
   --max-records <n>         Máximo de linhas por lote (padrão 10000)
-  --max-pending <n>         Entregas sem ACK que param a leitura (padrão ${DEFAULT_MAX_PENDING})
-  --ack <seq>               Confirma as entregas até <seq> (inclusive) e não lê o log
-  --reset-corrupt-checkpoint  Recomeça diante de checkpoint corrompido (cópia preservada; lacuna checkpoint-reset)
-  --break-stale-lock        Quebra o lock de um coletor cujo processo não existe mais neste computador
+  --max-pending <n>         Entregas sem ACK que impedem o próximo lote (padrão ${DEFAULT_MAX_PENDING}); limiar, não teto
+  --ack <seq>               ACK cumulativo: confirma até <seq> (inclusive) e não lê o log. Só envie depois de
+                            persistir todos os efeitos até <seq>
+  --reset-corrupt-checkpoint  Recomeça diante de checkpoint corrompido (cópia preservada; lacuna checkpoint-reset).
+                            O seq volta a 1: não use se já houve consumidor ou ACK (use um checkpoint novo)
+  --break-stale-lock        Quebra o lock de um coletor cujo processo não existe mais neste computador.
+                            Manutenção exclusiva: não use com outra instância iniciando
   --pretty                  JSON indentado
 Saída: um objeto JSON (schema ${LOG_COMMAND_RESULT_SCHEMA_VERSION}). Entrega durável: cada efeito vira uma entrega
 numerada (seq) gravada junto com o checkpoint e repetida em toda execução até "--ack <seq>". Ler stdout não é ACK.
-Duplicatas são esperadas (mesmo seq; trades com o mesmo eventId). Um coletor por checkpoint (lock).`;
+Duplicatas são esperadas (mesmo seq no mesmo checkpoint; trades com o mesmo eventId). Um coletor por checkpoint
+(lock). Durabilidade contra falha de processo, não queda de energia. Homologado só para logs sintéticos (ADR 0008).`;
 
 const EXIT: Record<LogCommandErrorCode, number> = {
   USAGE: 2,

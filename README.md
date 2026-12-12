@@ -106,10 +106,23 @@ node apps/collector/dist/cli.js logs --synthetic --log .\meu-log-sintetico.txt -
 - Linhas rejeitadas vão para a quarentena, com o motivo.
 - Cada efeito (trade, quarentena, lacuna, `session-reload`) é uma entrega numerada (`seq`), gravada junto com o
   checkpoint. Toda execução emite todas as entregas pendentes até o `--ack`. Ler o stdout não confirma nada.
-- A entrega é **pelo menos uma vez**: deduplique por `seq` e, entre execuções, trades por `eventId`.
+- A entrega é **pelo menos uma vez**. Deduplique por `seq` só dentro do mesmo checkpoint e, entre execuções, trades
+  por `eventId`.
+- O ACK é **cumulativo**: envie `--ack N` só depois de ter persistido tudo até `N`.
 - Um coletor por checkpoint: um segundo recebe `CHECKPOINT_LOCKED` (exit `3`); uma escrita concorrente sem lock dá
   `CHECKPOINT_CONFLICT`.
 - Checkpoint corrompido gera exit `3`; `--reset-corrupt-checkpoint` recomeça, preserva uma cópia e registra a lacuna.
+
+**Homologado com restrições** (ADR 0008): só logs sintéticos, em ambiente local confiável, com um escritor e
+checkpoint íntegro. Em particular:
+
+- O reset recomeça o `seq` em 1. Não o use se já houve consumidor ou ACK; em vez disso, use um checkpoint novo e
+  reconcilie.
+- `--break-stale-lock` é manutenção exclusiva: não o use com outra instância iniciando.
+- `--max-pending` é um limiar entre lotes, não um teto.
+- A durabilidade cobre falha de processo, não queda de energia.
+- As guardas de caminho não são sandbox.
+- Logs reais, rotação real, comportamento no Windows com o jogo e `modified` **não** estão homologados.
 - Limites e o que não foi medido: `docs/adr/0008-ingestao-incremental-de-logs.md`.
 
 ## Estrutura

@@ -1,7 +1,8 @@
 # ADR 0008 — Ingestão incremental de logs
 
-- **Status:** proposto (C02.1, issue #5; revisado após a revisão estática da Aurora no PR #6; aguarda homologação) ·
-  **Data:** 2026-12-12
+- **Status:** **aceito com restrição** (homologação da Aurora no PR #6; C02.1, issue #5) · **Data:** 2026-12-12
+- **Vale para:** logs **sintéticos**, em ambiente local confiável, com **um escritor** e checkpoint íntegro. As
+  restrições obrigatórias estão no fim deste ADR e no contrato (`docs/contracts/log-ingest.md`).
 - **Escopo:** só logs sintéticos. Nada aqui foi medido contra o log real do X4.
 
 ## Contexto
@@ -111,3 +112,34 @@ de linha de comando. Como, quando e se o jogo rotaciona ou trunca esse arquivo �
   reentregar, o que muda o resultado quando o ledger da execução anterior não existe mais. O outbox guarda o que foi
   decidido.
 - **Guardas só no caminho léxico (antes da revisão):** contornáveis por symlink ou junction.
+
+## Restrições da homologação (obrigatórias)
+
+Homologação da Aurora no PR #6 (head `c810bef`, CI 49041712964). Mudanças funcionais depois disso só com nova
+revisão.
+
+1. **ACK cumulativo.** O ACK só pode ser enviado depois que o consumidor persistiu todos os efeitos anteriores.
+2. **Durabilidade.** A durabilidade demonstrada é contra falha de **processo**. Queda de energia não está coberta:
+   o `fsync` do arquivo não equivale ao `fsync` do diretório em todos os sistemas operacionais.
+3. **Reset reutiliza `seq`.**
+   - O reset de checkpoint recomeça em `nextSeq = 1`. Um ACK antigo poderia eliminar entregas novas.
+   - Não usar reset com consumidor ou ACKs anteriores.
+   - Recuperação só em manutenção exclusiva, com novo identificador de fluxo ou checkpoint e reconciliação explícita.
+   - **Pré-requisito do C03:** identidade de época/fluxo no ACK e nas entregas, com testes de ACK atrasado e de reset.
+     Não deduplicar `seq` globalmente.
+4. **Lock abandonado.**
+   - Quebrar o lock é manutenção exclusiva. Duas recuperações concorrentes podem trocar o lock entre a leitura e o
+     rename, então não há exclusão mútua nesse cenário.
+   - Não usar `--break-stale-lock` com outra instância iniciando. Fortalecer antes de operação automatizada.
+   - Sem lock, a comparação de digest é detecção best effort, não um CAS atômico.
+5. **Limites.**
+   - `maxPending` é limiar de contrapressão entre lotes, não teto rígido: o lote em processamento pode ultrapassá-lo.
+   - Limitar bytes e linhagem antes de uso contínuo. Hoje a restauração recusa mais de 100 000 sessões, mas a
+     gravação não limita: os dois lados precisam ficar compatíveis.
+   - Guardas de caminho não são sandbox: usar diretórios confiáveis, sem aliases mutáveis.
+6. **Fora da homologação.**
+   - Continuam **não homologados**: rotação e logs reais, consistência absoluta, compatibilidade do protocolo,
+     comportamento no Windows e `modified`. Nenhuma leitura de arquivo ativo e nenhum mod.
+   - Deduplicação persistente, rollback de eventos já exportados e cobertura de janelas ficam para o C03, somente
+     depois do C02.2 ou de uma decisão formal de replanejamento.
+7. **C02.2** não começa sem autorização expressa do PO.

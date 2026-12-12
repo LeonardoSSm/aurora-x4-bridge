@@ -11,6 +11,44 @@ verificação de reescrita durante a leitura. Os schemas do checkpoint e do resu
 `0.1` é recusado como corrompido (não há migração: o C02.1 nunca foi homologado, então não existe estado 0.1 a
 preservar).
 
+## Restrições da homologação (Aurora, PR #6)
+
+O C02.1 está homologado **com restrições**, só para **logs sintéticos**, em ambiente local confiável, com **um
+escritor** e checkpoint íntegro. Valem para todo o resto deste documento:
+
+1. **ACK é cumulativo.** `--ack N` confirma todas as entregas até `N`. Ele só pode ser enviado depois que o
+   consumidor persistiu **todos** os efeitos até `N`.
+2. **Durabilidade comprovada é contra falha de processo**, não contra queda de energia. O arquivo temporário recebe
+   `fsync`, mas o diretório não, e isso não equivale a um `fsync` do diretório em todos os sistemas.
+3. **`seq` só é único dentro de um mesmo checkpoint.**
+   - Um reset (`--reset-corrupt-checkpoint`) recomeça em `nextSeq = 1` e pode reutilizar números de um fluxo
+     anterior. Um ACK antigo, atrasado, poderia então eliminar entregas novas.
+   - Não use reset se já existe consumidor ou ACK anterior. A recuperação é só em manutenção exclusiva, com um novo
+     identificador de fluxo ou checkpoint (`--logical-name` ou pasta de estado novos) e reconciliação explícita.
+   - Não deduplique por `seq` globalmente.
+   - Antes do consumidor persistente (C03), uma identidade de época ou fluxo precisa entrar no ACK e nas entregas,
+     com testes de ACK atrasado e de reset.
+4. **Quebrar lock abandonado é manutenção exclusiva.**
+   - Duas recuperações concorrentes podem trocar o lock entre a leitura e o rename, então **não há exclusão mútua**
+     nesse cenário.
+   - Não use `--break-stale-lock` com outra instância iniciando. O mecanismo precisa ser fortalecido antes de
+     qualquer operação automatizada.
+   - Sem lock, a comparação de digest é **detecção best effort, não um CAS atômico**.
+5. **`maxPending` é um limiar de contrapressão entre lotes, não um teto rígido.** O lote que já está em
+   processamento pode ultrapassá-lo. Bytes do outbox e tamanho da linhagem precisam de limite antes de uso contínuo.
+   Hoje a gravação não limita a linhagem, mas a restauração recusa mais de 100 000 sessões: um checkpoint com mais
+   que isso seria gravado e depois recusado como corrompido.
+6. **Guardas de caminho não são sandbox.** Use diretórios confiáveis, sem aliases mutáveis.
+7. **Continuam NÃO homologados:**
+   - rotação e logs reais;
+   - consistência absoluta;
+   - compatibilidade do protocolo `AURORA-X4|v1`;
+   - comportamento no Windows com o jogo gravando;
+   - efeito sobre `modified`.
+
+   Nenhuma leitura de arquivo ativo e nenhum mod. Deduplicação persistente, rollback de eventos já exportados e
+   cobertura de janelas ficam para o C03, somente depois do C02.2 ou de uma decisão formal de replanejamento.
+
 São três camadas, que não se confundem:
 
 | Camada | Identidade | Pergunta que responde |
@@ -76,7 +114,8 @@ sobreviver a um reinício está no mesmo arquivo e muda na mesma gravação.
 Recomeçar exige uma decisão explícita (`onCorruptCheckpoint: 'reset'`, ou `--reset-corrupt-checkpoint` na CLI). O
 arquivo ruim é **copiado** para `.corrupt-<data>` imediatamente antes da primeira gravação que o substitui (se nada
 for gravado, ele fica onde está e a próxima execução decide de novo); nunca é apagado. Uma lacuna `checkpoint-reset`
-é registrada. Entregas pendentes do checkpoint corrompido não são recuperáveis; a lacuna diz isso.
+é registrada. Entregas pendentes do checkpoint corrompido não são recuperáveis; a lacuna diz isso. O outbox recomeça em
+`seq` 1: **não use reset com consumidor ou ACKs anteriores** (restrição 3).
 
 #### Escritor único e conflito
 
@@ -86,10 +125,12 @@ for gravado, ele fica onde está e a próxima execução decide de novo); nunca 
 - **Lock abandonado:** quando o processo dono não existe mais **neste computador**, o erro traz `stale: true`. Ele só
   é quebrado por decisão explícita (`--break-stale-lock`), e o arquivo antigo é movido para `.lock.stale-<data>`.
   Lock de outro computador nunca é considerado abandonado (não há como verificar). A saída da CLI não traz o nome do
-  computador, só `sameHost`.
+  computador, só `sameHost`. Quebrar o lock é **manutenção exclusiva**: duas recuperações simultâneas podem trocar
+  o lock entre a leitura e o rename, e não há exclusão mútua nesse caso (restrição 4).
 - **Detecção sem lock:** `commit` exige um `load` antes e confere, antes e depois de escrever o temporário, que o
   arquivo no disco é byte a byte o que foi lido. Se mudou, falha com `CHECKPOINT_CONFLICT` e não grava. Entre a última
-  conferência e o rename ainda existe uma janela de corrida; por isso o lock é a garantia e a conferência é o detector.
+  conferência e o rename ainda existe uma janela de corrida: é detecção **best effort**, não um CAS atômico. Use o
+  lock.
 
 #### Pasta de estado
 
@@ -231,16 +272,20 @@ descartado em silêncio. Os motivos:
 1. **Leitura → consumidor interno.** O consumidor confirma um prefixo do lote (`settled`) e devolve seu estado. O
    checkpoint é gravado depois desse prefixo, junto com o estado.
 2. **Consumidor interno → consumidor externo (outbox).** Os efeitos do prefixo assentado viram **entregas numeradas**
-   (`seq` 1, 2, 3…, nunca repetido) num outbox que faz parte do estado do consumidor. Elas são gravadas na mesma
+   (`seq` 1, 2, 3…, nunca repetido **dentro do mesmo checkpoint**; ver restrição 3) num outbox que faz parte do estado do consumidor. Elas são gravadas na mesma
    escrita atômica do checkpoint que passa pelas linhas delas. Entregas são de quatro tipos, em ordem de log:
    `trade` (evento que ficou ativo agora, novo ou revivido), `quarantine`, `gap` e `session-reload` (controle:
    o consumidor externo precisa saber que, a partir dali, eventos já exportados daquela campanha com instante
    posterior a `loadedGameTimeMs` deixaram de valer).
 
 **Escrever no stdout não é ACK.** Toda execução da CLI emite **todas** as entregas pendentes, e elas continuam
-pendentes até o consumidor externo confirmar com `--ack <seq>` (confirma até `seq`, inclusive). Esse modo não lê o
-log. Um ACK além do último `seq` emitido é recusado (`USAGE`). Com `maxPending` entregas pendentes, a leitura para
-(`backpressure: true`) até chegar um ACK.
+pendentes até o consumidor externo confirmar com `--ack <seq>`. O ACK é **cumulativo** (confirma até `seq`,
+inclusive) e só pode ser enviado depois que o consumidor persistiu todos os efeitos até ali. Esse modo não lê o log.
+Um ACK além do último `seq` emitido é recusado (`USAGE`). Com `maxPending` entregas pendentes, a próxima leitura não
+acontece (`backpressure: true`) até chegar um ACK. É um limiar entre lotes, não um teto: o lote em andamento pode
+ultrapassá-lo.
+
+"Gravado" quer dizer: sobrevive a uma falha do **processo**. Queda de energia não está coberta (restrição 2).
 
 | Crash | Efeito |
 | --- | --- |
@@ -252,7 +297,8 @@ log. Um ACK além do último `seq` emitido é recusado (`USAGE`). Com `maxPendin
 | falha numa passada posterior da mesma execução | as passadas anteriores já gravaram suas entregas; nada se perde |
 | depois do ACK | nada volta |
 
-Duplicatas são esperadas e identificáveis: mesmo `seq` no outbox; trades com o mesmo `eventId`. Exactly-once
+Duplicatas são esperadas e identificáveis: mesmo `seq` no outbox do **mesmo checkpoint**; trades com o mesmo
+`eventId`. Exactly-once
 **não** é prometido. Na CLI, o ledger vive só durante a execução (a linhagem é persistida; os eventos não), então
 deduplicação entre execuções por `eventId` é tarefa do consumidor persistente (C03). Desfazer eventos **já
 exportados** depois de um `loaded` também é dele: a entrega `session-reload` é o evento de controle durável que

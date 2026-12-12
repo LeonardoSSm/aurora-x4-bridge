@@ -252,3 +252,32 @@ Execução 12 do workflow CI (id 49040554938), no commit `7e632b2`: **4/4 jobs c
 Instalação limpa: um clone de `7e632b2` numa pasta temporária fora de qualquer repositório, com
 `pnpm install --frozen-lockfile --offline` (exit 0) e `pnpm check` (exit 0; 22 arquivos, 294 testes). O commit
 seguinte só acrescenta esta seção (documentação) e roda a CI de novo.
+
+## 9. Homologação com restrições (Aurora, PR #6)
+
+A Aurora conferiu o head `c810bef` e a CI 49041712964 (4/4) e fez revisão estática de outbox, CLI, loop, telemetry,
+checkpoint-store e trechos do tailer e do lines. Os 294 testes e os 49 mutantes são evidência reportada por mim; ela
+não os reexecutou.
+
+**C02.1 homologado com restrições** para logs sintéticos, em ambiente local confiável, com um escritor e checkpoint
+íntegro. O merge foi autorizado depois dos ajustes documentais, com CI verde e sem alterações funcionais adicionais.
+
+Ajustes feitos (somente documentação e texto de ajuda; nenhuma mudança de comportamento):
+
+| restrição | onde ficou registrada |
+| --- | --- |
+| ACK cumulativo, enviado só depois de o consumidor persistir os efeitos; durabilidade contra falha de processo, não queda de energia | contrato (restrições 1–2 e *Entrega*), ADR 0008, README, ajuda da CLI |
+| reset recomeça o `seq` em 1; não usar com consumidor ou ACKs anteriores; identidade de época/fluxo antes do C03 | contrato (restrição 3 e checkpoint), ADR 0008, README, ajuda |
+| `--break-stale-lock` é manutenção exclusiva; sem lock, digest é detecção best effort, não CAS | contrato (restrição 4 e escritor único), ADR 0008, README, ajuda |
+| `maxPending` é limiar entre lotes; limitar bytes e linhagem (restauração recusa > 100 000 sessões, gravação não limita); guardas não são sandbox | contrato (restrições 5–6), ADR 0008, README |
+| logs reais, rotação real, consistência absoluta, compatibilidade do protocolo, Windows e `modified` não homologados; C03 só depois do C02.2 ou de replanejamento formal | contrato (restrição 7), ADR 0008, README, matriz |
+
+O ADR 0008 passou a **aceito com restrição**. A issue #5 continua aberta. O C02.2 não começa sem autorização
+expressa do PO.
+
+Pendências registradas para antes de uso contínuo ou do C03 (não implementadas aqui, por determinação da
+homologação):
+
+- identidade de época/fluxo no ACK e nas entregas, com testes de ACK atrasado e de reset;
+- quebra de lock com exclusão mútua real;
+- limite de bytes do outbox e limite de linhagem compatível entre gravação e restauração.
