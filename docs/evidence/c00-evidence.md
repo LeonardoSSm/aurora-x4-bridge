@@ -80,7 +80,6 @@ Saída (redigida):
                 "extensions": ["ego_dlc_split", "ego_dlc_pirate", "ego_dlc_timelines", "ego_dlc_terran", "ego_dlc_boron"] },
   "player": { "money": { "amountCents": "17493046", "unit": "cents", "unitConfidence": "inferred" },
               "factionAccount": { "amountCents": "17493046", "unit": "cents", "unitConfidence": "inferred" } },
-  // ↑ saída do snapshot/0.1 — rótulo "cents" ERRADO, corrigido no snapshot/0.2 (§6.1)
   "ships": "12 naves: 8 ship_m (inclui mineradoras ship_arg_m_miner_solid_01_a_macro), 3 ship_s, 1 ship_l",
   "crossChecks": [
     { "name": "stats.ships_owned == ships.length", "expected": "12", "actual": "12", "ok": true },
@@ -91,7 +90,7 @@ Saída (redigida):
 }
 ```
 
-(`extensions` resumido para ids.) `savedAt` (14:16:40 BRT) bate com o mtime do arquivo (14:16:48 BRT).
+(`extensions` resumido para ids. O bloco `player` acima é a saída do `snapshot/0.1`, com o rótulo "cents" **errado**; ver §6.1.) `savedAt` (14:16:40 BRT) bate com o mtime do arquivo (14:16:48 BRT).
 
 ## 4. Pesquisa de integração live
 
@@ -195,4 +194,7 @@ A cópia do ciclo anterior (`F738…`) também foi relida com o código novo: 12
 | Commit | Run | Resultado |
 | --- | --- | --- |
 | `1759742` (original) | [49006554398](https://github.com/LeonardoSSm/aurora-x4-bridge/actions/runs/49006554398) | 4/4 jobs com sucesso (ubuntu Node 22, ubuntu Node 24, windows Node 24, no-sensitive-files) |
-| correção dos bloqueadores | ver comentário de homologação no PR #2 | registrado após o push |
+| `d6a6224` (correção dos bloqueadores) | [49009272304](https://github.com/LeonardoSSm/aurora-x4-bridge/actions/runs/49009272304) | **Success**, 4/4 jobs com sucesso, 1 min 6 s (evento `pull_request` synchronize) |
+
+SHA completo do commit de correção: `d6a62240a82a056c3790ee3b4c5fdd21849928fc`. Este registro entra num commit só de documentação; o CI desse
+commit é informado no comentário de homologação do PR #2, para não gerar um ciclo infinito de "atualizar evidência".
