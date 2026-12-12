@@ -9,6 +9,9 @@ import { run, type Io } from '../src/main.js';
 const FIXTURES = fileURLToPath(new URL('../../../fixtures/', import.meta.url));
 const SYNTHETIC = path.join(FIXTURES, 'synthetic-save.xml');
 
+// Repo fixtures may have just been checked out (mtime ≈ now): tests that read them directly pass
+// --min-stable-ms 0 so they never depend on timing. The 2000 ms default is tested on temp copies below.
+const FRESH_OK = ['--min-stable-ms', '0'];
 const sleeps: number[] = [];
 async function invoke(args: string[], extra: Partial<Io> = {}): Promise<{ code: number; result: CliResult | undefined; stdout: string; stderr: string }> {
   let stdout = '';
@@ -31,7 +34,7 @@ async function invoke(args: string[], extra: Partial<Io> = {}): Promise<{ code: 
 describe('CLI snapshot', () => {
   it('sucesso: um único JSON em stdout, exit 0', async () => {
     const before = await readFile(SYNTHETIC);
-    const r = await invoke(['snapshot', '--save', SYNTHETIC, '--allow-root', FIXTURES]);
+    const r = await invoke(['snapshot', '--save', SYNTHETIC, '--allow-root', FIXTURES, ...FRESH_OK]);
     expect(r.code).toBe(0);
     expect(r.stdout.trim().split('\n')).toHaveLength(1);
     expect(r.result?.ok).toBe(true);
@@ -44,7 +47,7 @@ describe('CLI snapshot', () => {
   });
 
   it('--pretty produz JSON indentado equivalente', async () => {
-    const r = await invoke(['snapshot', '--save', SYNTHETIC, '--pretty']);
+    const r = await invoke(['snapshot', '--save', SYNTHETIC, '--pretty', ...FRESH_OK]);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain('\n  "ok": true');
   });
@@ -65,7 +68,7 @@ describe('CLI snapshot', () => {
   });
 
   it('erro de dados/limite → exit 3', async () => {
-    const r = await invoke(['snapshot', '--save', SYNTHETIC, '--max-file-mb', '0.0001']);
+    const r = await invoke(['snapshot', '--save', SYNTHETIC, '--max-file-mb', '0.0001', ...FRESH_OK]);
     expect(r.code).toBe(3);
     if (r.result && !r.result.ok) expect(r.result.error.code).toBe('FILE_TOO_LARGE');
   });
