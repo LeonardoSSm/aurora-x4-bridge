@@ -238,6 +238,17 @@ comandos.
 - Exactly-once não é prometido. Deduplicação entre execuções e rollback de eventos já exportados são do
   consumidor persistente (C03), que recebe `session-reload` como evento de controle.
 
-### 8.7 CI
+### 8.7 CI (verificado)
 
-Pendente: preenchida depois do push com o resultado da execução.
+Execução 12 do workflow CI (id 49040554938), no commit `7e632b2`: **4/4 jobs com sucesso**.
+
+| job | resultado | `pnpm test` | *smoke* da CLI com log sintético (entrega, reentrega sem ACK, `--ack`) |
+| --- | --- | --- | --- |
+| check (ubuntu-latest, node 22) | success | success | success |
+| check (ubuntu-latest, node 24) | success | success | success |
+| check (windows-latest, node 24) | success | success | success |
+| no-sensitive-files | success | — | — |
+
+Instalação limpa: um clone de `7e632b2` numa pasta temporária fora de qualquer repositório, com
+`pnpm install --frozen-lockfile --offline` (exit 0) e `pnpm check` (exit 0; 22 arquivos, 294 testes). O commit
+seguinte só acrescenta esta seção (documentação) e roda a CI de novo.
