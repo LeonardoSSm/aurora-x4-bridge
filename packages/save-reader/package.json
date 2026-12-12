@@ -1,0 +1,17 @@
+{
+  "name": "@aurora-x4/save-reader",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Leitor streaming, somente leitura, de saves XML/GZIP do X4: Foundations.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "@aurora-x4/contracts": "workspace:*",
+    "saxes": "6.0.0"
+  }
+}

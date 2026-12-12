@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SINTÉTICO. Save mínimo: campos opcionais ausentes (sem modified, sem dinheiro, sem conta, sem stats, sem naves). -->
+<savegame>
+<info>
+<game id="X4" version="900" time="1.5"/>
+</info>
+<universe>
+<factions>
+<faction id="player"/>
+</factions>
+</universe>
+</savegame>

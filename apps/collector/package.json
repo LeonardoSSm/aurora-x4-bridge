@@ -1,0 +1,14 @@
+{
+  "name": "@aurora-x4/collector",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CLI PoC somente leitura: extrai snapshot JSON de um save do X4.",
+  "type": "module",
+  "bin": { "aurora-x4-collector": "./dist/cli.js" },
+  "main": "./dist/main.js",
+  "files": ["dist"],
+  "dependencies": {
+    "@aurora-x4/contracts": "workspace:*",
+    "@aurora-x4/save-reader": "workspace:*"
+  }
+}

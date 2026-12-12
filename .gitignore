@@ -1,0 +1,19 @@
+# deps / build
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# NUNCA versionar dados reais (repositório público)
+*.xml.gz
+*.gz
+saves/
+samples/
+*.sav
+debuglog*.txt
+*.log
+.env
+.env.*
+
+# Fixtures sintéticas versionadas explicitamente
+!fixtures/*.xml
