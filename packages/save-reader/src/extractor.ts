@@ -519,13 +519,13 @@ export class SaveExtractor {
     const checkable = assets.filter((a) => a.creditDiffCents !== null);
     const outOfTolerance = checkable.filter((a) => {
       const diff = BigInt(a.creditDiffCents ?? '0');
-      const bound = 99n * BigInt(a.sales.count + a.purchases.count);
+      const bound = 99n * BigInt(a.creditedTrades);
       return diff > bound || -diff > bound;
     });
     const checks: CrossCheck[] = [
       checkable.length === 0
-        ? { name: 'economy: creditado (log money) ≈ bruto (log trade), |Δ| ≤ 99¢ por trade', expected: '0', actual: null, ok: null, note: 'nenhum ativo com movimentação vinculada' }
-        : this.#check('economy: creditado (log money) ≈ bruto (log trade), |Δ| ≤ 99¢ por trade', '0', String(outOfTolerance.length)),
+        ? { name: 'economy: creditado (log money) ≈ bruto (log trade), |Δ| ≤ 99¢ por trade creditado', expected: '0', actual: null, ok: null, note: 'nenhum ativo com movimentação vinculada de delta conhecido' }
+        : this.#check('economy: creditado (log money) ≈ bruto (log trade), |Δ| ≤ 99¢ por trade creditado', '0', String(outOfTolerance.length)),
       this.#check('economy.moneyLog.tradeLinks.invalid == 0', '0', String(economy.moneyLog.tradeLinks.invalid)),
     ];
     const hypothesisNote = 'teste da hipótese "saldo em créditos"; não altera nenhum valor emitido (unit continua unknown)';

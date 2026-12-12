@@ -152,7 +152,8 @@ do trade vinculado, de forma exata ou truncada para baixo ao crédito inteiro:
 | 2º | 199 | 519 | 0 |
 | 1º | 181 | 494 | 0 |
 
-Daí a tolerância de 99¢ por trade no cross-check `creditado ≈ bruto`.
+Daí a tolerância de 99¢ por trade no cross-check `creditado ≈ bruto`. O 1º lançamento retido de cada owner não
+tem saldo anterior conhecido (o log é uma janela) e não é creditado: 7 vínculos em cada save.
 
 Alguns saldos de naves (`account@amount`) existem, mas o id da conta se repete entre naves, provavelmente
 espelhando a conta do jogador. Por isso não são usados.

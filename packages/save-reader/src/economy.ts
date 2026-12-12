@@ -69,7 +69,7 @@ interface ValidTrade {
 interface MoneyLink {
   tradeentry: string | undefined;
   owner: string;
-  /** null when the owner's balance timeline is broken (malformed balance here or just before). */
+  /** null when the previous balance is unknown (owner's first retained entry, or a malformed balance here or just before). */
   delta: bigint | null;
   /** Index of the matching draft in #entries, when entries are kept. */
   entry: number | null;
@@ -106,6 +106,9 @@ class AssetAgg {
   readonly purchases = new Flow();
   readonly wares = new Map<string, { sold: Flow; bought: Flow }>();
   credited: bigint | null = null;
+  /** Signed gross (+ sold, − bought) of the trades included in credited. */
+  creditedGross = 0n;
+  creditedTrades = 0;
   first: bigint | null = null;
   last: bigint | null = null;
 
@@ -138,8 +141,6 @@ export class EconomyCollector {
   readonly #balances = new Map<string, bigint>();
   readonly #balanceTime = new Map<string, string>();
   readonly #byType = new Map<string, number>();
-  /** Owners whose last balance was malformed: their next delta is unknown. */
-  readonly #broken = new Set<string>();
   /** Every money entry, kept only when includeMoneyEntries (bounded by maxMoneyEntries). */
   readonly #entries: MoneyDraft[] | null;
   #moneyEntries = 0;
@@ -179,12 +180,14 @@ export class EconomyCollector {
     let balance: bigint | null = null;
     let delta: bigint | null = null;
     if (exact === null) {
-      // Malformed balance: the owner's timeline is broken; this delta and the next one are unknown.
+      // Malformed balance: this delta is unknown, and so is the next one (no known previous balance).
       this.#balances.delete(owner);
-      this.#broken.add(owner);
     } else {
       balance = BigInt(exact);
-      if (!this.#broken.delete(owner)) delta = balance - (this.#balances.get(owner) ?? 0n);
+      // An owner's first retained entry has no known previous balance: the log is a limited window,
+      // so the absence of an earlier entry does not mean the balance was 0.
+      const previous = this.#balances.get(owner);
+      if (previous !== undefined) delta = balance - previous;
       this.#balances.set(owner, balance);
       const time = a['time'];
       if (time !== undefined) this.#balanceTime.set(owner, time);
@@ -194,7 +197,7 @@ export class EconomyCollector {
       entry = this.#entries.length;
       this.#entries.push({ logIndex: this.#moneyEntries, time: a['time'], type, owner, partner: a['partner'], balance, delta, tradeentry: a['tradeentry'], link: null });
     }
-    if (type === 'trade' && (a['tradeentry'] !== undefined || delta === null)) this.#links.push({ tradeentry: a['tradeentry'], owner, delta, entry });
+    if (type === 'trade' && a['tradeentry'] !== undefined) this.#links.push({ tradeentry: a['tradeentry'], owner, delta, entry });
   }
 
   finish(ctx: EconomyContext): EconomyResult {
@@ -244,20 +247,28 @@ export class EconomyCollector {
 
     let validLinks = 0;
     let invalidLinks = 0;
+    let unknownDeltaLinks = 0;
     for (const l of this.#links) {
       const idx = l.tradeentry !== undefined && /^[1-9]\d{0,9}$/.test(l.tradeentry) ? Number(l.tradeentry) : 0;
       const t = idx > 0 ? valid[idx - 1] : undefined;
       const draft = l.entry === null || !this.#entries ? undefined : this.#entries[l.entry];
-      if (!t || l.delta === null || (t.sellerRaw !== l.owner && t.buyerRaw !== l.owner)) {
+      if (!t || (t.sellerRaw !== l.owner && t.buyerRaw !== l.owner)) {
         invalidLinks++;
         if (draft) draft.link = 'invalid';
         continue;
       }
       validLinks++;
       if (draft) draft.link = 'valid';
+      if (l.delta === null) {
+        unknownDeltaLinks++;
+        continue;
+      }
       if (ctx.assets.has(l.owner)) {
         const a = agg(l.owner);
+        const gross = t.priceCents * t.quantity;
         a.credited = (a.credited ?? 0n) + l.delta;
+        a.creditedGross += t.sellerRaw === l.owner ? gross : -gross;
+        a.creditedTrades++;
       }
     }
     if (invalidLinks > 0) warnings.push(`economylog: ${invalidLinks} movimentação(ões) com tradeentry que não aponta para trade do mesmo owner`);
@@ -276,7 +287,8 @@ export class EconomyCollector {
         purchases: a.purchases.out(),
         netCents: net.toString(),
         creditedCents: a.credited === null ? null : a.credited.toString(),
-        creditDiffCents: a.credited === null ? null : (net - a.credited).toString(),
+        creditedTrades: a.creditedTrades,
+        creditDiffCents: a.credited === null ? null : (a.creditedGross - a.credited).toString(),
         wares,
         firstTradeGameTimeMs: a.first === null ? null : a.first.toString(),
         lastTradeGameTimeMs: a.last === null ? null : a.last.toString(),
@@ -314,7 +326,7 @@ export class EconomyCollector {
       moneyLog: {
         entries: this.#moneyEntries,
         byType: Object.fromEntries([...this.#byType.entries()].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))),
-        tradeLinks: { valid: validLinks, invalid: invalidLinks },
+        tradeLinks: { valid: validLinks, invalid: invalidLinks, unknownDelta: unknownDeltaLinks },
         playerLastBalanceCents: playerBalance === undefined ? null : playerBalance.toString(),
         playerLastBalanceGameTimeMs: playerBalanceTime === undefined ? null : toGameTimeMs(playerBalanceTime),
       },

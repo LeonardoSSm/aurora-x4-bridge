@@ -62,7 +62,7 @@ abreviadas, e os campos do C00 estão omitidos (ver o histórico deste arquivo).
           "rawId": "[0x1001]", "id": "4097", "kind": "ship_m",
           "sales": { "count": 2, "quantity": "1960", "grossCents": "10808420" },
           "purchases": { "count": 0, "quantity": "0", "grossCents": "0" },
-          "netCents": "10808420", "creditedCents": "10808400", "creditDiffCents": "20",
+          "netCents": "10808420", "creditedCents": "5384100", "creditedTrades": 1, "creditDiffCents": "20",
           "wares": [{ "ware": "ore", "sold": { "count": 2, "quantity": "1960", "grossCents": "10808420" }, "bought": { "count": 0, "quantity": "0", "grossCents": "0" } }],
           "firstTradeGameTimeMs": "1000500", "lastTradeGameTimeMs": "1500250"
         },
@@ -70,18 +70,18 @@ abreviadas, e os campos do C00 estão omitidos (ver o histórico deste arquivo).
           "rawId": "[0x1002]", "id": "4098", "kind": "ship_m",
           "sales": { "count": 0, "quantity": "0", "grossCents": "0" },
           "purchases": { "count": 0, "quantity": "0", "grossCents": "0" },
-          "netCents": "0", "creditedCents": null, "creditDiffCents": null, "wares": [],
+          "netCents": "0", "creditedCents": null, "creditedTrades": 0, "creditDiffCents": null, "wares": [],
           "firstTradeGameTimeMs": null, "lastTradeGameTimeMs": null
         }
       ],
       "otherAssets": [
-        { "rawId": "[0x2100]", "id": "8448", "kind": "buildstorage", "purchases": { "count": 1, "quantity": "20", "grossCents": "304800" }, "netCents": "-304800", "creditedCents": "-304800", "creditDiffCents": "0", "…": "…" }
+        { "rawId": "[0x2100]", "id": "8448", "kind": "buildstorage", "purchases": { "count": 1, "quantity": "20", "grossCents": "304800" }, "netCents": "-304800", "creditedCents": "-304800", "creditedTrades": 1, "creditDiffCents": "0", "…": "…" }
       ],
       "unattributed": { "count": 1, "grossCents": "500000" },
       "moneyLog": {
         "entries": 15,
         "byType": { "orderqueue_remove": 4, "script_add": 1, "trade": 6, "transfer": 4 },
-        "tradeLinks": { "valid": 5, "invalid": 1 },
+        "tradeLinks": { "valid": 5, "invalid": 1, "unknownDelta": 1 },
         "playerLastBalanceCents": "25000000", "playerLastBalanceGameTimeMs": "2900000"
       },
       "trades": [
@@ -90,7 +90,7 @@ abreviadas, e os campos do C00 estão omitidos (ver o histórico deste arquivo).
     },
     "crossChecks": [
       { "name": "stats.stations_owned == estações operacionais (state != construction)", "expected": "1", "actual": "1", "ok": true, "note": "1 lida(s), 0 em construção; regra observada em 2 saves 9.00: canteiro de obras não entra na stat" },
-      { "name": "economy: creditado (log money) ≈ bruto (log trade), |Δ| ≤ 99¢ por trade", "expected": "0", "actual": "0", "ok": true },
+      { "name": "economy: creditado (log money) ≈ bruto (log trade), |Δ| ≤ 99¢ por trade creditado", "expected": "0", "actual": "0", "ok": true },
       { "name": "economy.moneyLog.tradeLinks.invalid == 0", "expected": "0", "actual": "1", "ok": false },
       { "name": "hipótese créditos: saldo do jogador no log money (centavos) == player.money.raw × 100", "expected": "25000000", "actual": "25000000", "ok": true, "note": "teste da hipótese \"saldo em créditos\"; não altera nenhum valor emitido (unit continua unknown)" },
       { "name": "hipótese créditos: saldo do buildstorage no log money == account.raw × 100", "expected": "1", "actual": "1", "ok": true, "note": "…" }
@@ -130,9 +130,12 @@ Nos dois saves reais ele sai `true` (ver `docs/evidence/c01-evidence.md`).
 - `otherAssets` lista os ativos do jogador que não são naves e têm trades (ex.: buildstorage). `unattributed`
   soma os trades em que nenhuma das partes é do jogador.
 - `creditedCents` é a soma das variações de saldo no log `money` vinculadas aos trades daquele ativo
-  (`tradeentry`). O jogo trunca o crédito para créditos inteiros, por isso
-  `creditDiffCents = netCents − creditedCents` fica em até 99¢ por trade, o que o cross-check confere. O valor é
-  `null` quando não há vínculo.
+  (`tradeentry`), contando só vínculos com **delta conhecido**. O 1º lançamento retido de cada owner não tem
+  saldo anterior conhecido: o log é uma janela, e a ausência de lançamento anterior não prova saldo 0. Esse
+  lançamento entra em `moneyLog.tradeLinks.unknownDelta` e não é creditado.
+- `creditedTrades` conta os trades creditados. `creditDiffCents` é o bruto com sinal **desses mesmos trades**
+  (+ venda, − compra) menos `creditedCents`. O jogo trunca o crédito para créditos inteiros, por isso a diferença
+  fica em até 99¢ × `creditedTrades`, o que o cross-check confere. O valor é `null` sem vínculo creditado.
 - `trades[]` só sai com `--trades` (`includeTrades`). Cada item é um `TradeObservation` (contrato `trade-event`)
   mais `logIndex`, a posição 1-based no grupo de trades do save. O ledger deduplica releituras do mesmo save por
   `eventId`.
@@ -144,9 +147,10 @@ Nos dois saves reais ele sai `true` (ver `docs/evidence/c01-evidence.md`).
   - `deltaCents`: a variação em relação ao lançamento anterior do mesmo owner. Fica `null` se esse saldo ou o
     anterior estiver malformado;
   - `tradeentry` e `tradeLink` (`valid`/`invalid`, com a mesma contagem de `moneyLog.tradeLinks`; `null` fora
-    dos vínculos).
+    dos vínculos). Um vínculo é válido quando o trade apontado existe e tem o owner como parte; um delta
+    desconhecido não o invalida, só o deixa fora do crédito.
 
-  A soma dos `deltaCents` de um owner é igual ao seu último saldo, e há teste para isso.
+  O 1º saldo de um owner mais a soma dos `deltaCents` seguintes é igual ao seu último saldo, e há teste para isso.
 - Os grupos `cargo` e `tradeoffer` e as variantes `condensed` são lidos e descartados. Eles aparecem em `fields`
   como `unsupported`.
 

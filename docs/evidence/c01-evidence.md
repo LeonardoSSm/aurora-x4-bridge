@@ -13,7 +13,7 @@ Legenda: **verificado** = executado com o resultado abaixo · **não verificado*
 | --- | --- |
 | `pnpm lint` | 0 problemas |
 | `pnpm typecheck` | 0 erros |
-| `pnpm test` | 11 arquivos, 148 testes, todos passando |
+| `pnpm test` | 11 arquivos, 150 testes, todos passando |
 | `pnpm build` | ok |
 | instalação limpa (`git clone` + `pnpm install --frozen-lockfile` + `pnpm check`) | ver seção 7 |
 
@@ -67,6 +67,8 @@ Testes novos ou alterados, por requisito:
 - resumo do log `money` e as movimentações (`--money-log`), em que Σ delta = último saldo;
 - `tradeentry` 1-based e alinhado ao grupo bruto;
 - vínculo com owner que não é parte;
+- 1º lançamento retido de cada owner sem saldo anterior conhecido (não vira receita);
+- crédito fora da tolerância reprova o cross-check;
 - delta desconhecido depois de saldo malformado;
 - XML = GZIP;
 - dedup no `TradeLedger` ao ler o mesmo save duas vezes.
@@ -90,7 +92,7 @@ Testes novos ou alterados, por requisito:
 ### Mutações (verificado)
 
 Script de rascunho (fora do repositório). Cada mutação edita o código-fonte, roda os testes do requisito e restaura
-o arquivo byte a byte. **22 de 22 mutações foram mortas.**
+o arquivo byte a byte. **25 de 25 mutações foram mortas.**
 
 | req. | mutação |
 | --- | --- |
@@ -111,10 +113,14 @@ o arquivo byte a byte. **22 de 22 mutações foram mortas.**
 | R4 | vínculo sem checar o owner |
 | R4 | compra contada como venda |
 | R4 | `unattributed` descartado |
+| R4 | 1º delta assumindo saldo anterior 0 |
+| R4 | diferença calculada contra o líquido total, em vez dos trades creditados |
+| R4 | tolerância calculada pelo total de trades |
 | R6 | sessão antiga aceita |
 | R6 | corte inclusivo (`t >= corte`) |
 
-As primeiras rodadas revelaram 4 sobreviventes, todos corrigidos com testes novos:
+As rodadas revelaram 5 sobreviventes, todos corrigidos com testes novos (o 5º foi a tolerância, que nenhum teste
+reprovava):
 
 - alteração entre `stat` e abertura;
 - `>` isolado no meio do token (os testes antigos repetiam `v>`, o que não isolava o reset);
@@ -139,6 +145,16 @@ As primeiras rodadas revelaram 4 sobreviventes, todos corrigidos com testes novo
    save, que mostrou um canteiro de obras (`state="construction"`). O snapshot passou a expor `state` e
    `underConstruction`, e o cross-check compara a stat só com as estações operacionais. Regra apoiada em 2
    observações.
+6. **Primeiro saldo tratado como 0 (achado da revisão automática do Codex no PR #4).** O 1º lançamento retido de
+   cada owner calculava o delta a partir de 0, o que contaria um saldo de abertura como receita. Além disso, a
+   diferença era calculada contra o líquido total, como se todo trade estivesse vinculado. Agora esse delta é
+   `null`, a validade do vínculo fica separada do crédito (`tradeLinks.unknownDelta`), e `creditDiffCents` compara
+   o crédito com o bruto dos mesmos trades creditados (`creditedTrades`). Nos saves reais os 7 primeiros
+   lançamentos partiam de 0, por isso o problema não aparecia.
+7. **Teste de rename no Linux fixava qual verificação dispara.** O 1º CI do PR #4 falhou no ubuntu (Node 22 e 24):
+   o rename sobre o arquivo aberto foi detectado pelo descritor (o inode substituído perde um link e muda o ctime),
+   não pelo caminho. A detecção estava correta; o teste passou a aceitar qualquer das duas. O ramo POSIX não era
+   exercitável localmente (Windows).
 
 ## 3. Saves reais (verificado; somente cópias)
 
@@ -162,11 +178,12 @@ Resultados (números agregados; ids, nomes, GUID e saldos absolutos omitidos):
 | RSS máximo do processo | 162–171 MB | 170–230 MB |
 | naves / com vendas na janela | 12 / 8 | 14 / 8 |
 | trades retidos / `trades_executed` | 675 / 711 | 718 / 762 |
-| vínculos `tradeentry` válidos | 675 / 675 | 718 / 718 |
-| ativos com receita conferida contra o log `money` | 8, todos dentro de 99¢ × nº de trades | 9 (inclui o buildstorage), todos dentro da tolerância |
-| Σ `creditDiffCents` | 23.140 ¢ (cerca de 34 ¢ por trade: truncamento) | 24.296 ¢ |
-| movimentações `money` / com delta desconhecido | 2.083 / 0 | 2.201 / 0 |
-| Σ delta do jogador = último saldo | sim | sim |
+| vínculos `tradeentry` válidos / com delta desconhecido (1º lançamento do owner) | 675 / 7 | 718 / 7 |
+| trades creditados | 668 de 675 | 711 de 718 |
+| ativos com receita conferida contra o log `money` | 8, todos dentro de 99¢ × trades creditados | 9 (inclui o buildstorage), todos dentro da tolerância |
+| Σ `creditDiffCents` | 22.940 ¢ (cerca de 34 ¢ por trade: truncamento) | 24.096 ¢ |
+| movimentações `money` / com delta desconhecido | 2.083 / 10 (= 10 owners) | 2.201 / 10 (= 10 owners) |
+| 1º saldo + Σ deltas do jogador = último saldo | sim | sim |
 | `unattributed` | 0 | 0 |
 | estação | 1, em construção (2 módulos, plano com 1 entrada) | 1 operacional (9 módulos, 1 em construção; plano com 5 entradas; buildstorage vinculado) |
 | **todos os cross-checks** | **`ok: true` (8/8)** | **`ok: true` (8/8)** |

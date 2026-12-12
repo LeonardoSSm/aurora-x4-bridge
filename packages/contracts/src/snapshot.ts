@@ -143,7 +143,9 @@ export interface WareFlow {
  * Trading of one player asset inside the window retained by the save's economy log.
  * Values come from `economylog/entries[@type=trade]/log` (price in cents, verified) and are
  * gross revenue, not profit. `creditedCents` is the sum of balance deltas of the asset's money-log
- * entries linked to its trades (the game credits whole credits, so |gross - credited| <= 99 per trade).
+ * entries linked to its trades, counting only links whose delta is known (an owner's first retained
+ * entry has no known previous balance). It is compared with the gross of those same trades; the game
+ * credits whole credits, so |creditDiffCents| <= 99 per credited trade.
  */
 export interface AssetRevenue {
   rawId: string;
@@ -154,9 +156,14 @@ export interface AssetRevenue {
   purchases: TradeFlow;
   /** sales.grossCents - purchases.grossCents. */
   netCents: Int64String;
-  /** null when no money-log entry is linked to this asset's trades. */
+  /** null when no linked money-log entry with a known delta exists for this asset. */
   creditedCents: Int64String | null;
-  /** netCents - creditedCents; null when creditedCents is null. */
+  /** How many of the asset's trades are in creditedCents (linked, with a known delta). */
+  creditedTrades: number;
+  /**
+   * (signed gross of the credited trades: + sold, − bought) − creditedCents; null when creditedCents
+   * is null. Equal to netCents − creditedCents only when every trade is credited.
+   */
   creditDiffCents: Int64String | null;
   wares: WareFlow[];
   firstTradeGameTimeMs: Int64String | null;
@@ -175,8 +182,12 @@ export interface EconomyWindow {
 export interface MoneyLogSummary {
   entries: number;
   byType: Record<string, number>;
-  /** Money entries with `tradeentry` (1-based index into the trade log) that point to a trade of the same owner. */
-  tradeLinks: { valid: number; invalid: number };
+  /**
+   * Money entries with `tradeentry` (1-based index into the trade log): valid = points to a retained
+   * trade where the owner is a party. unknownDelta = valid links whose balance change is unknown
+   * (owner's first retained entry, or a malformed balance here or just before); not credited.
+   */
+  tradeLinks: { valid: number; invalid: number; unknownDelta: number };
   /** Last balance (cents, from the money log) of the player entity, and when it was logged. */
   playerLastBalanceCents: Int64String | null;
   playerLastBalanceGameTimeMs: Int64String | null;

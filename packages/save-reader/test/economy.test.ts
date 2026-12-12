@@ -32,7 +32,9 @@ describe('R4 — receita individual por nave', () => {
       sales: flow(2, '1960', '10808420'),
       purchases: ZERO,
       netCents: '10808420',
-      creditedCents: '10808400',
+      // The ship's first retained money entry has no known previous balance: only trade 2 is credited.
+      creditedCents: '5384100',
+      creditedTrades: 1,
       creditDiffCents: '20',
       wares: [{ ware: 'ore', sold: flow(2, '1960', '10808420'), bought: ZERO }],
       firstTradeGameTimeMs: '1000500',
@@ -44,19 +46,20 @@ describe('R4 — receita individual por nave', () => {
       purchases: flow(1, '500', '800000'),
       netCents: '250000',
       creditedCents: '250000',
+      creditedTrades: 2,
       creditDiffCents: '0',
     });
   });
 
   it('nave sem trade na janela: zeros (não null) e sem creditado', async () => {
     const s = await readSaveSnapshot(C01);
-    expect(s.economy?.ships[1]).toMatchObject({ rawId: '[0x1002]', sales: ZERO, purchases: ZERO, netCents: '0', creditedCents: null, creditDiffCents: null, wares: [], firstTradeGameTimeMs: null });
+    expect(s.economy?.ships[1]).toMatchObject({ rawId: '[0x1002]', sales: ZERO, purchases: ZERO, netCents: '0', creditedCents: null, creditedTrades: 0, creditDiffCents: null, wares: [], firstTradeGameTimeMs: null });
   });
 
   it('ativos não-nave com trade e trades sem parte do jogador (balde unattributed)', async () => {
     const s = await readSaveSnapshot(C01);
     expect(s.economy?.otherAssets).toEqual([
-      expect.objectContaining({ rawId: '[0x2100]', id: '8448', kind: 'buildstorage', purchases: flow(1, '20', '304800'), netCents: '-304800', creditedCents: '-304800', creditDiffCents: '0' }),
+      expect.objectContaining({ rawId: '[0x2100]', id: '8448', kind: 'buildstorage', purchases: flow(1, '20', '304800'), netCents: '-304800', creditedCents: '-304800', creditedTrades: 1, creditDiffCents: '0' }),
     ]);
     expect(s.economy?.unattributed).toEqual({ count: 1, grossCents: '500000' });
   });
@@ -74,7 +77,7 @@ describe('R3 — log money', () => {
     expect(s.economy?.moneyLog).toEqual({
       entries: 15,
       byType: { orderqueue_remove: 4, script_add: 1, trade: 6, transfer: 4 },
-      tradeLinks: { valid: 5, invalid: 1 },
+      tradeLinks: { valid: 5, invalid: 1, unknownDelta: 1 },
       playerLastBalanceCents: '25000000',
       playerLastBalanceGameTimeMs: '2900000',
     });
@@ -119,23 +122,30 @@ describe('R3 — movimentações do log money (--money-log)', () => {
       ownerKind: 'ship_m',
       partnerId: '12289',
       balanceAfterCents: '5424300',
-      deltaCents: '5424300',
+      deltaCents: null, // first retained entry of this owner: previous balance unknown
       tradeentry: 1,
       tradeLink: 'valid',
     });
     // orderqueue_remove without v empties the ship: balance 0, delta = -previous.
     expect(m[2]).toMatchObject({ type: 'orderqueue_remove', ownerRawId: '[0x1001]', balanceAfterCents: '0', deltaCents: '-5424300', tradeLink: null });
     // Player's own balance: owner kind "player".
-    expect(m[1]).toMatchObject({ ownerKind: 'player', balanceAfterCents: '10424300', deltaCents: '10424300' });
+    expect(m[1]).toMatchObject({ ownerKind: 'player', balanceAfterCents: '10424300', deltaCents: null });
+    expect(m[4]).toMatchObject({ ownerKind: 'player', balanceAfterCents: '15808400', deltaCents: '5384100' });
     // tradeentry 99 points nowhere.
     expect(m[13]).toMatchObject({ tradeentry: 99, tradeLink: 'invalid' });
     // Same counting as the summary.
     expect(m.filter((x) => x.tradeLink === 'valid')).toHaveLength(s.economy?.moneyLog.tradeLinks.valid ?? -1);
     expect(m.filter((x) => x.tradeLink === 'invalid')).toHaveLength(s.economy?.moneyLog.tradeLinks.invalid ?? -1);
-    // Σ delta per owner = last balance of that owner.
+    // First balance + Σ later deltas = last balance (per owner; no malformed balances here).
+    const first = new Map<string, bigint>();
     const sum = new Map<string, bigint>();
-    for (const x of m) sum.set(x.ownerRawId, (sum.get(x.ownerRawId) ?? 0n) + BigInt(x.deltaCents ?? '0'));
-    expect(sum.get('[0x6dd60]')?.toString()).toBe(s.economy?.moneyLog.playerLastBalanceCents);
+    for (const x of m) {
+      if (!first.has(x.ownerRawId)) first.set(x.ownerRawId, BigInt(x.balanceAfterCents ?? '0'));
+      else sum.set(x.ownerRawId, (sum.get(x.ownerRawId) ?? 0n) + BigInt(x.deltaCents ?? 'x'));
+    }
+    const player = '[0x6dd60]';
+    expect(((first.get(player) ?? 0n) + (sum.get(player) ?? 0n)).toString()).toBe(s.economy?.moneyLog.playerLastBalanceCents);
+    expect(m.filter((x) => x.deltaCents === null)).toHaveLength(first.size);
   });
 });
 
@@ -212,11 +222,11 @@ describe('R3 — entradas malformadas', () => {
   it('tradeentry é índice no grupo bruto: trade malformado antes não desloca os vínculos seguintes', async () => {
     const p = await save(
       `<entries type="trade"><log time="1" ware="ore" buyer="[0x20]" seller="[0x10]" v="5"/><log time="2" ware="ore" buyer="[0x20]" seller="[0x10]" price="10" v="5"/></entries>` +
-        `<entries type="money"><log time="2" type="trade" owner="[0x10]" v="50" tradeentry="2"/></entries>`,
+        `<entries type="money"><log time="1.5" owner="[0x10]" v="0"/><log time="2" type="trade" owner="[0x10]" v="50" tradeentry="2"/></entries>`,
     );
     const s = await readSaveSnapshot(p, { includeTrades: true });
-    expect(s.economy?.moneyLog.tradeLinks).toEqual({ valid: 1, invalid: 0 });
-    expect(s.economy?.ships[0]).toMatchObject({ creditedCents: '50', creditDiffCents: '0' });
+    expect(s.economy?.moneyLog.tradeLinks).toEqual({ valid: 1, invalid: 0, unknownDelta: 0 });
+    expect(s.economy?.ships[0]).toMatchObject({ creditedCents: '50', creditedTrades: 1, creditDiffCents: '0' });
     expect(s.economy?.trades?.map((t) => t.logIndex)).toEqual([2]);
   });
 
@@ -226,11 +236,35 @@ describe('R3 — entradas malformadas', () => {
         `<entries type="money"><log time="1" type="trade" owner="[0x10]" v="50" tradeentry="1"/></entries>`,
     );
     const s = await readSaveSnapshot(p);
-    expect(s.economy?.moneyLog.tradeLinks).toEqual({ valid: 0, invalid: 1 });
+    expect(s.economy?.moneyLog.tradeLinks).toEqual({ valid: 0, invalid: 1, unknownDelta: 0 });
     expect(s.economy?.ships[0]?.creditedCents).toBeNull();
   });
 
-  it('depois de um saldo malformado, o delta seguinte é desconhecido (null) e o vínculo é inválido', async () => {
+  it('primeiro lançamento retido de um owner: saldo anterior desconhecido, não vira receita (revisão Codex no PR #4)', async () => {
+    // A 50-cent sale whose first retained balance is 1050 (the ship already had 1000 before the window).
+    const p = await save(
+      `<entries type="trade"><log time="1" ware="ore" buyer="[0x20]" seller="[0x10]" price="10" v="5"/><log time="2" ware="ore" buyer="[0x20]" seller="[0x10]" price="10" v="7"/></entries>` +
+        `<entries type="money"><log time="1" type="trade" owner="[0x10]" v="1050" tradeentry="1"/><log time="2" type="trade" owner="[0x10]" v="1120" tradeentry="2"/></entries>`,
+    );
+    const s = await readSaveSnapshot(p, { includeMoneyEntries: true });
+    expect(s.economy?.moneyEntries?.map((x) => x.deltaCents)).toEqual([null, '70']);
+    expect(s.economy?.moneyLog.tradeLinks).toEqual({ valid: 2, invalid: 0, unknownDelta: 1 });
+    // Only trade 2 is credited and compared with trade 2's gross: no false "income" of 1050.
+    expect(s.economy?.ships[0]).toMatchObject({ netCents: '120', creditedCents: '70', creditedTrades: 1, creditDiffCents: '0' });
+    expect(s.crossChecks.find((c) => c.name.startsWith('economy: creditado'))).toMatchObject({ actual: '0', ok: true });
+  });
+
+  it('crédito que difere do bruto em mais de 99¢ por trade creditado reprova o cross-check', async () => {
+    const p = await save(
+      `<entries type="trade"><log time="1" ware="ore" buyer="[0x20]" seller="[0x10]" price="1000" v="5"/></entries>` +
+        `<entries type="money"><log time="0.5" owner="[0x10]" v="0"/><log time="1" type="trade" owner="[0x10]" v="4800" tradeentry="1"/></entries>`,
+    );
+    const s = await readSaveSnapshot(p);
+    expect(s.economy?.ships[0]).toMatchObject({ netCents: '5000', creditedCents: '4800', creditedTrades: 1, creditDiffCents: '200' });
+    expect(s.crossChecks.find((c) => c.name.startsWith('economy: creditado'))).toMatchObject({ expected: '0', actual: '1', ok: false });
+  });
+
+  it('depois de um saldo malformado, o delta seguinte é desconhecido (null); o vínculo continua válido mas não é creditado', async () => {
     const p = await save(
       `<entries type="trade"><log time="1" ware="ore" buyer="[0x20]" seller="[0x10]" price="10" v="5"/><log time="2" ware="ore" buyer="[0x20]" seller="[0x10]" price="10" v="5"/></entries>` +
         `<entries type="money"><log time="1" owner="[0x10]" v="x1"/><log time="2" type="trade" owner="[0x10]" v="100" tradeentry="2"/><log time="3" owner="[0x10]" v="150"/></entries>`,
@@ -238,19 +272,20 @@ describe('R3 — entradas malformadas', () => {
     const s = await readSaveSnapshot(p, { includeMoneyEntries: true });
     expect(s.economy?.moneyEntries?.map((x) => [x.balanceAfterCents, x.deltaCents, x.tradeLink])).toEqual([
       [null, null, null],
-      ['100', null, 'invalid'],
+      ['100', null, 'valid'],
       ['150', '50', null],
     ]);
-    expect(s.economy?.moneyLog.tradeLinks).toEqual({ valid: 0, invalid: 1 });
+    expect(s.economy?.moneyLog.tradeLinks).toEqual({ valid: 1, invalid: 0, unknownDelta: 1 });
+    expect(s.economy?.ships[0]?.creditedCents).toBeNull();
   });
 
-  it('tradeentry apontando para trade ignorado, ou saldo malformado, conta como vínculo inválido', async () => {
+  it('tradeentry para trade ignorado ou 0 é inválido; saldo malformado deixa o vínculo válido sem crédito', async () => {
     const p = await save(
       `<entries type="trade"><log time="1" ware="ore" buyer="[0x20]" seller="[0x10]" v="5"/><log time="2" ware="ore" buyer="[0x20]" seller="[0x10]" price="10" v="5"/></entries>` +
         `<entries type="money"><log time="1" type="trade" owner="[0x10]" v="50" tradeentry="1"/><log time="2" type="trade" owner="[0x10]" v="abc" tradeentry="2"/><log time="3" type="trade" owner="[0x10]" v="50" tradeentry="0"/></entries>`,
     );
     const s = await readSaveSnapshot(p);
-    expect(s.economy?.moneyLog.tradeLinks).toEqual({ valid: 0, invalid: 3 });
+    expect(s.economy?.moneyLog.tradeLinks).toEqual({ valid: 1, invalid: 2, unknownDelta: 1 });
     expect(s.economy?.ships[0]?.creditedCents).toBeNull();
   });
 });
