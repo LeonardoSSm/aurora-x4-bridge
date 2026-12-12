@@ -9,6 +9,7 @@
   "files": ["dist"],
   "dependencies": {
     "@aurora-x4/contracts": "workspace:*",
-    "@aurora-x4/save-reader": "workspace:*"
+    "@aurora-x4/save-reader": "workspace:*",
+    "@aurora-x4/log-ingest": "workspace:*"
   }
 }

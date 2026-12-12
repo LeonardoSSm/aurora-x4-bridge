@@ -1,17 +1,19 @@
 import { parseArgs } from 'node:util';
 import { CLI_RESULT_SCHEMA_VERSION, type CliError, type CliResult, type ErrorCode, type RetriedAttempt } from '@aurora-x4/contracts';
 import { READER_VERSION, isSaveReadError, readSaveSnapshot, type ReadOptions } from '@aurora-x4/save-reader';
+import { LOGS_USAGE, runLogs } from './logs-command.js';
 
 export const DEFAULT_RETRIES = 2;
 export const DEFAULT_RETRY_DELAY_MS = 1500;
 export const DEFAULT_MIN_STABLE_MS = 2000;
 
-export const USAGE = `aurora-x4-collector — leitor somente leitura de saves do X4 (C01)
+export const USAGE = `aurora-x4-collector — leitor somente leitura de saves do X4 (C01) e de logs sintéticos (C02.1)
 
 Uso:
   aurora-x4-collector snapshot --save <arquivo.xml|arquivo.xml.gz> [opções]
+${LOGS_USAGE}
 
-Opções:
+Opções de snapshot:
   --save <arquivo>          Save a ler (obrigatório, caminho explícito; nada é descoberto automaticamente)
   --allow-root <dir>        Restringe a leitura a esta pasta (repetível). Recomendado.
   --trades                  Inclui a lista completa de trades em economy.trades
@@ -71,6 +73,8 @@ function fail(io: Io, error: CliError, pretty: boolean, attempts: number, retrie
 const realSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function run(argv: readonly string[], io: Io): Promise<number> {
+  // Each subcommand parses its own options (strict), so snapshot flags never leak into logs and vice versa.
+  if (argv[0] === 'logs') return runLogs(argv.slice(1), io);
   let values;
   let positionals: string[];
   try {
@@ -107,7 +111,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     return 0;
   }
   if (positionals.length !== 1 || positionals[0] !== 'snapshot') {
-    return fail(io, { code: 'USAGE', message: 'Comando esperado: snapshot. Use --help.' }, pretty, 0);
+    return fail(io, { code: 'USAGE', message: 'Comando esperado: snapshot ou logs. Use --help.' }, pretty, 0);
   }
   if (values.save === undefined) {
     return fail(io, { code: 'USAGE', message: '--save <arquivo> é obrigatório.' }, pretty, 0);

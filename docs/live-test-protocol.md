@@ -1,5 +1,9 @@
 # Protocolo de teste live isolado — C00
 
+> **C02:** a execução foi reescrita em `docs/c02-2-protocolo-experimental.md` (R1, R7, R9), bloqueada até a
+> autorização do PO. O formato de linha `v0` abaixo foi substituído pelo `AURORA-X4|v1` proposto em
+> `docs/contracts/log-ingest.md`. Este documento fica como registro das perguntas e dos critérios de decisão.
+
 **Status: não executado.** Este protocolo é a entrega do C00 para a investigação live: a execução local não foi
 feita porque exige instalar extensões e alterar configuração do jogo, o que só pode acontecer em ambiente isolado,
 com backup e autorização explícita do PO. Nenhum mod foi baixado ou instalado.
@@ -43,7 +47,7 @@ sair do jogo, rodar a CLI no save novo e anotar `modified`, `extensions`, `exten
 
 Parar imediatamente e ir a T6 se qualquer save da campanha original mudar de hash.
 
-## Mod de sonda (especificação — não implementado no C00)
+## Mod de sonda (especificação do C00; formato `v0` substituído por `v1` no C02.1; não implementado)
 
 Somente leitura; chama **apenas** `ExtraUI.Available()` e `ExtraUI.GetEconomyTradeLog`; escreve via `UIInfo`.
 Nenhuma outra função da Extra UI API.
@@ -65,7 +69,9 @@ end
 ```
 
 Linha esperada no log (formato documentado pela Lua Log API): `[UI     ] <tempo> [INFO   ] AURORA-X4|v0|trade|…`.
-O leitor externo fará tail do arquivo com fallback por polling (lição do X4 Log Watcher).
+O leitor externo fará tail do arquivo com fallback por polling (lição do X4 Log Watcher). No C02.1 esse leitor foi
+implementado e testado com logs sintéticos (`packages/log-ingest`, ADR 0008); no v1, os trades vêm em janelas
+`window-begin`/`window-end` e campanha e sessão vêm de uma linha `session` explícita.
 
 ## Critérios de decisão
 

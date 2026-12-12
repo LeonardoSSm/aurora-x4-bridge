@@ -3,6 +3,7 @@
   "references": [
     { "path": "packages/contracts" },
     { "path": "packages/save-reader" },
+    { "path": "packages/log-ingest" },
     { "path": "apps/collector" }
   ]
 }

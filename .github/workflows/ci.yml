@@ -43,6 +43,18 @@ jobs:
           set +e; node apps/collector/dist/cli.js snapshot --save fixtures/nao-existe.xml > err.json; code=$?; set -e
           test "$code" = "2"
           grep -q '"NOT_FOUND"' err.json
+      - name: CLI smoke test (log sintético gerado na hora, checkpoint fora do repositório)
+        shell: bash
+        run: |
+          work="$RUNNER_TEMP/ax4-logs"; mkdir -p "$work/logs"
+          printf 'AURORA-X4|v1|session|campaign=camp-ci|session=s1|event=start|t=0\r\nAURORA-X4|v1|window-begin|read=r1|from=10|to=10\nAURORA-X4|v1|trade|read=r1|t=10|ware=ore|buyer=32|seller=16|price=1000|amount=5\nAURORA-X4|v1|window-end|read=r1|count=1\nparcial' > "$work/logs/synthetic.txt"
+          node apps/collector/dist/cli.js logs --synthetic --log "$work/logs/synthetic.txt" --state-dir "$work/state" > logs1.json
+          node -e "const r=JSON.parse(require('fs').readFileSync('logs1.json','utf8')); if(!r.ok||r.result.evidence!=='synthetic'||r.result.trades.length!==1||r.result.trades[0].source!=='extra-ui-api-tradelog') process.exit(1)"
+          node apps/collector/dist/cli.js logs --synthetic --log "$work/logs/synthetic.txt" --state-dir "$work/state" > logs2.json
+          node -e "const r=JSON.parse(require('fs').readFileSync('logs2.json','utf8')); if(!r.ok||r.result.stats.linesRead!==0) process.exit(1)"
+          set +e; node apps/collector/dist/cli.js logs --log "$work/logs/synthetic.txt" --state-dir "$work/state" > err2.json; code=$?; set -e
+          test "$code" = "2"
+          grep -q '"TRANSPORT_NOT_HOMOLOGATED"' err2.json
 
   no-sensitive-files:
     runs-on: ubuntu-latest
