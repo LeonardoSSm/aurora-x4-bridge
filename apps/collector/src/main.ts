@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
 import { CLI_RESULT_SCHEMA_VERSION, type CliError, type CliResult, type ErrorCode, type RetriedAttempt } from '@aurora-x4/contracts';
 import { READER_VERSION, isSaveReadError, readSaveSnapshot, type ReadOptions } from '@aurora-x4/save-reader';
-import { LOGS_USAGE, runLogs } from './logs-command.js';
+import { LOGS_USAGE, runLogs, type LogFaults } from './logs-command.js';
 
 export const DEFAULT_RETRIES = 2;
 export const DEFAULT_RETRY_DELAY_MS = 1500;
@@ -45,6 +45,8 @@ export interface Io {
   sleep?: (ms: number) => Promise<void>;
   /** Extra reader options (tests only, e.g. a progress hook). */
   readOptions?: Partial<ReadOptions>;
+  /** Fault injection for the logs subcommand (tests only). */
+  logFaults?: LogFaults;
 }
 
 function exitCodeFor(code: ErrorCode): number {

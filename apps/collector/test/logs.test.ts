@@ -36,7 +36,7 @@ describe('CLI logs (C02.1, somente sintético)', () => {
     expect(r).toMatchObject({ ok: false, error: { code: 'TRANSPORT_NOT_HOMOLOGATED' } });
   });
 
-  it('execução completa: um JSON, evidência sintética marcada, trades com source extra-ui-api-tradelog; segunda execução não relê', async () => {
+  it('execução completa: um JSON, evidência sintética marcada, trades com source extra-ui-api-tradelog; segunda execução não relê o log, mas reentrega até o ACK', async () => {
     const w = await ws();
     await writeFile(w.log, SESSION + WINDOW);
     const before = await readFile(w.log);
@@ -45,16 +45,19 @@ describe('CLI logs (C02.1, somente sintético)', () => {
     expect(a.stdout.trim().split('\n')).toHaveLength(1);
     if (!a.r.ok) throw new Error('esperado ok');
     expect(a.r.result).toMatchObject({ evidence: 'synthetic', transport: 'synthetic', protocolStatus: 'proposed-unverified', fileState: 'ok', committedOffset: String(before.length) });
-    expect(a.r.result.trades).toEqual([expect.objectContaining({ source: 'extra-ui-api-tradelog', campaignId: 'camp-A' })]);
+    expect(a.r.result.deliveries).toEqual([{ seq: 1, kind: 'trade', event: expect.objectContaining({ source: 'extra-ui-api-tradelog', campaignId: 'camp-A' }) }]);
     expect(await readFile(w.log)).toEqual(before); // o log nunca é modificado
     const b = await invoke(['logs', '--synthetic', '--log', w.log, '--state-dir', w.state]);
     if (!b.r.ok) throw new Error('esperado ok');
     expect(b.r.result.stats.linesRead).toBe(0);
+    // Mudança da revisão da Aurora (PR #6): sem ACK, a entrega continua pendente e sai de novo.
+    expect(b.r.result.deliveries).toEqual(a.r.result.deliveries);
+    expect((await invoke(['logs', '--synthetic', '--log', w.log, '--state-dir', w.state, '--ack', '1'])).code).toBe(0);
     // Vínculo de sessão restaurado do checkpoint: uma nova janela é aceita sem repetir a linha de sessão.
     await appendFile(w.log, WINDOW.replaceAll('r1', 'r2').replaceAll('t=10', 't=11').replaceAll('from=10|to=10', 'from=11|to=11'));
     const c = await invoke(['logs', '--synthetic', '--log', w.log, '--state-dir', w.state]);
     if (!c.r.ok) throw new Error('esperado ok');
-    expect(c.r.result.trades.map((t) => t.gameTimeMs)).toEqual(['11000']);
+    expect(c.r.result.deliveries.flatMap((d) => (d.kind === 'trade' ? [d.event.gameTimeMs] : []))).toEqual(['11000']);
   });
 
   it('arquivo ausente: sucesso com fileState missing, nada gravado como lido', async () => {
@@ -75,7 +78,10 @@ describe('CLI logs (C02.1, somente sintético)', () => {
     const reset = await invoke(['logs', '--synthetic', '--log', w.log, '--state-dir', w.state, '--reset-corrupt-checkpoint']);
     expect(reset.code).toBe(0);
     if (!reset.r.ok) throw new Error('esperado ok');
-    expect(reset.r.result.gaps.map((g) => g.kind)).toEqual(['checkpoint-reset']);
+    expect(reset.r.result.deliveries.flatMap((d) => (d.kind === 'gap' ? [d.gap.kind] : []))).toEqual(['checkpoint-reset']);
+    // A cópia do checkpoint corrompido foi preservada.
+    const { readdir } = await import('node:fs/promises');
+    expect((await readdir(w.state)).some((f) => f.includes('.corrupt-'))).toBe(true);
   });
 
   it('erros de uso: falta --log/--state-dir, opção desconhecida, pasta de estado relativa ou junto do log', async () => {
@@ -93,6 +99,7 @@ describe('CLI logs (C02.1, somente sintético)', () => {
     let stderr = '';
     await run(['--help'], { stdout: () => undefined, stderr: (t) => (stderr += t) });
     expect(stderr).toContain('aurora-x4-collector logs --synthetic');
-    expect(stderr).toContain('logs reais do jogo não são homologados');
+    expect(stderr).toContain('o transporte game-log não é homologado');
+    expect(stderr).toContain('não é prova de');
   });
 });

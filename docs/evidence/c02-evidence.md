@@ -24,7 +24,7 @@ em pastas temporárias. Nenhum arquivo de log foi versionado.
 | --- | --- |
 | `pnpm lint` | 0 problemas |
 | `pnpm typecheck` | 0 erros |
-| `pnpm test` | 19 arquivos, 243 testes, todos passando (eram 150 no C01) |
+| `pnpm test` | 19 arquivos, 243 testes, todos passando (eram 150 no C01); após a revisão do PR #6: 22 arquivos, 294 testes (seção 8) |
 | `pnpm build` | ok |
 | `pnpm check` (os quatro acima em sequência) | exit 0 |
 | instalação limpa | ver seção 6 |
@@ -132,7 +132,7 @@ A CI repete esse fluxo num passo próprio, com um log gerado na hora em `$RUNNER
 | R9: leitura concorrente do save sem bloquear o jogo | **bloqueado** | ADR 0007 continua restrito a cópias estáveis |
 | leitura do log real sem atrapalhar o jogo | **não verificado** | só medido em arquivo sintético (seção 2, `sharing.test.ts`); como o X4 grava o log é desconhecido |
 | exactly-once | **não prometido** | exige efeitos e checkpoint na mesma transação (C03) |
-| deduplicação semântica entre execuções da CLI | **não implementado (C03)** | o ledger da CLI vive só durante a execução; o consumidor deduplica por `eventId` |
+| deduplicação semântica entre execuções da CLI | **não implementado (C03)** | o ledger da CLI vive só durante a execução (a linhagem de sessões é persistida, os eventos não); o consumidor deduplica por `seq` e `eventId` |
 
 A integração simulada **não prova** formato, disponibilidade nem segurança do log real.
 
@@ -155,3 +155,89 @@ Execução 10 do workflow CI (id 49036364433), disparada pelo PR #6 no commit `9
 
 No Windows da CI, `sharing.test.ts` confirmou o `EPERM` ao substituir por rename o arquivo aberto. No Ubuntu, a
 mesma operação é permitida. O commit seguinte só acrescenta esta seção (documentação) e roda a CI de novo.
+
+## 8. Revisão estática da Aurora no PR #6 (correções)
+
+A Aurora suspendeu a homologação com dois P0 e quatro P1. O Codex apontou mais dois problemas. Cada um foi
+**reproduzido por um teste de regressão antes da correção** e corrigido em seguida.
+
+### 8.1 Reprodução antes das correções (verificado)
+
+Os testes novos rodaram contra o código do commit `8c13032`, sem nenhuma correção aplicada:
+
+| arquivo | resultado antes | os que passaram |
+| --- | --- | --- |
+| `packages/log-ingest/test/review-c02-1.test.ts` (27 testes na época) | **24 falharam**, 3 passaram | os 3 controles: pasta irmã `..state` aceita, linha estrangeira dentro da janela, *append* durante a leitura |
+| `apps/collector/test/logs-review.test.ts` | **9 de 9 falharam** | — |
+
+Exemplos do que falhava: com o código antigo, a segunda execução da CLI depois de um stdout perdido devolvia
+`trades: []` (evento perdido); `start A/s1` + janela depois de `loaded A/s2` e de um reinício era aceito; uma
+junction para a pasta do log passava pela guarda; uma reescrita do mesmo tamanho no meio da leitura era entregue;
+`AURORA-X4|v1|constructor` derrubava o lote com `TypeError`.
+
+### 8.2 Correções
+
+| item | problema | correção | testes |
+| --- | --- | --- | --- |
+| **P0** entrega | checkpoint gravado antes do stdout; um crash ou falha numa passada seguinte perdia eventos, quarentena e lacunas | outbox durável dentro do checkpoint (`DeliveryOutboxConsumer`), entregas com `seq`, `--ack` explícito, contrapressão (`--max-pending`) | stdout perdido, falha antes da saída, falha na 2ª passada (`--max-records 4`), fluxo de ACK, ACK além do último `seq`, contrapressão |
+| **P0** linhagem | `TradeLedger` novo por execução; sessão antiga e sessão de outra campanha aceitas depois de reinício | linhagem no checkpoint, `restoreLineage` ao restaurar, `declareSession` na linha `start`; entrega de controle `session-reload` | 3 + 3 cenários de reinício, CLI entre execuções, sessão sem trades, `ledger-lineage.test.ts` (5) |
+| **P1** janelas | linha ruim dentro da janela ia para a quarentena sozinha, e a janela era aceita se `count` batesse com o resto | janela inteira em `window-corrupt`; só o prefixo assentado é publicado | 4 corrupções com `count` coincidente, UTF-8 inválido, linha grande demais, linha estrangeira (controle), janela parcial e replay, lacuna antes de janela aberta |
+| **P1** caminhos | `path.resolve` sem `realpath`; `startsWith('..')`; rotação não conferida | caminho físico + léxico, comparação por segmento, sem diferenciar maiúsculas no Windows, `rotatedPaths` recusados na pasta de estado | alias para a pasta do log (dois sentidos), alias para subpasta de repositório, alias no repositório apontando para fora, `..state` dentro e irmã, rotação por alias |
+| **P1** concorrência | dois coletores no mesmo checkpoint sobrescreviam um ao outro | lock `O_EXCL` com token; `revision` + comparação byte a byte (`CHECKPOINT_CONFLICT`); `commit` exige `load` | segundo coletor recusado, lock abandonado (`stale`, `--break-stale-lock`, arquivo preservado), escrita concorrente sem lock, `follow` segura o lock, CLI com lock vivo → exit 3 |
+| **P1** reescrita | só o tamanho final era conferido | segunda leitura com sha256 do trecho e reconferência das âncoras | mesmo tamanho, truncado e regravado maior, reescrita antes do offset, *append* (controle) |
+| Codex | `kind in REQUIRED` aceitava propriedades herdadas | `Object.hasOwn` | `constructor`, `toString`, `__proto__`, `hasOwnProperty`; lote continua |
+| Codex | aliases antes das guardas | mesma correção do P1 de caminhos | idem |
+
+### 8.3 Mudanças de contrato (intencionais)
+
+- `aurora-x4.log-checkpoint/0.2` (campo `revision`) e `aurora-x4.log-ingest-result/0.2` (`deliveries`, `lastSeq`,
+  `ackedThrough`, `backpressure`). Um checkpoint 0.1 é recusado: o C02.1 não foi homologado, então não há estado
+  0.1 a migrar.
+- Novos códigos `CHECKPOINT_LOCKED` e `CHECKPOINT_CONFLICT`; novo motivo de quarentena `window-corrupt`.
+- `TradeLedger` ganhou `declareSession`, `lineage`, `restoreLineage` e `statusOf`, todos aditivos.
+  `trade-event/0.1` não mudou.
+- Testes antigos com expectativa alterada **de propósito**, cada um anotado no próprio teste:
+  - a segunda execução da CLI reentrega até o ACK (antes, não reentregava);
+  - trade de outra leitura ou fora do intervalo agora invalida a janela inteira (antes: só a linha);
+  - a linha `session start` de uma sessão antiga ou de outra campanha também vai para a quarentena;
+  - o checkpoint corrompido é copiado, não movido, e só antes do commit que o substitui;
+  - `commit` exige `load` antes.
+
+### 8.4 Mutação (verificado)
+
+Script local, que aplica um mutante por vez e espera que a suíte relacionada falhe:
+
+- **31 mutantes sobre as correções:** na primeira rodada, 26/31 foram mortos. Os 5 sobreviventes revelaram testes
+  que faltavam:
+  - prefixo não assentado com lacuna;
+  - trade duplicado entregue de novo;
+  - `revision` inválida com checksum válido;
+  - reescrita antes do offset durante a leitura;
+  - `follow` sem lock.
+
+  Os testes foram acrescentados e a segunda rodada deu **31/31**.
+- **18 mutantes originais do C02.1:** **18/18**. O mutante da guarda de repositório foi atualizado para o código
+  novo; ele sobreviveu até entrar o teste "alias dentro do repositório apontando para fora".
+
+### 8.5 Verificação local (verificado)
+
+`pnpm check` com exit 0: lint, typecheck, 22 arquivos e 294 testes, build. O passo de *smoke* da CLI na CI foi
+atualizado (entrega, reentrega sem ACK, `--ack 1`, nada pendente depois) e executado localmente com os mesmos
+comandos.
+
+### 8.6 Restrições que continuam valendo (critérios para o C02.2)
+
+- `--synthetic` é declaração do operador. O código não distingue um log real de um sintético no mesmo formato, e
+  a regra de não apontar para logs reais é operacional.
+- Consistência da leitura: o que a seção "Mudança durante a leitura" do contrato descreve, nada além. Uma troca que
+  restaure os mesmos bytes antes da segunda leitura, e bytes fora das âncoras, não são reconferidos.
+- Guardas de caminho valem no momento da abertura (TOCTOU declarado).
+- Sem lock, a detecção de conflito tem uma janela de corrida antes do rename; o lock é a garantia.
+- Nada sobre bloqueio de arquivo no Windows com o jogo gravando é afirmado. Isso continua a ser medido no C02.2
+  (R1/R9), que depende de autorização do PO.
+- Exactly-once não é prometido. Deduplicação entre execuções e rollback de eventos já exportados são do
+  consumidor persistente (C03), que recebe `session-reload` como evento de controle.
+
+### 8.7 CI
+
+Pendente: preenchida depois do push com o resultado da execução.

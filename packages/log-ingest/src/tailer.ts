@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { BigIntStats } from 'node:fs';
 import { open, stat, type FileHandle } from 'node:fs/promises';
 import type { ContentAnchor, LogFileIdentity, LogGap, LogRecord, TailCheckpoint } from '@aurora-x4/contracts';
@@ -110,7 +111,23 @@ interface ReadOutcome {
   skippingFrom: bigint | null;
   consumedAnchor: ContentAnchor | null;
   more: boolean;
-  shrank: boolean;
+  /** The bytes read are no longer the bytes on disk (shrunk, or rewritten during the read): discard. */
+  changed: boolean;
+}
+
+/** sha256 of [start, end) as it is on disk now. */
+async function hashRange(fd: FileHandle, start: bigint, end: bigint, chunkBytes: number): Promise<string | null> {
+  const h = createHash('sha256');
+  const buf = Buffer.alloc(chunkBytes);
+  let pos = start;
+  while (pos < end) {
+    const want = Number(end - pos < BigInt(chunkBytes) ? end - pos : BigInt(chunkBytes));
+    const { bytesRead } = await fd.read(buf, 0, want, Number(pos));
+    if (bytesRead === 0) return null;
+    h.update(buf.subarray(0, bytesRead));
+    pos += BigInt(bytesRead);
+  }
+  return h.digest('hex');
 }
 
 /** Reads complete lines of an open file from `start`, within the limits. */
@@ -128,12 +145,14 @@ async function readLines(
   const end = size < start + BigInt(o.maxBatchBytes) ? size : start + BigInt(o.maxBatchBytes);
   const buf = Buffer.alloc(o.chunkBytes);
   const records: LogRecord[] = [];
+  const seen = createHash('sha256');
   let pos = start;
   let limited = false;
   while (pos < end) {
     const want = Number(end - pos < BigInt(o.chunkBytes) ? end - pos : BigInt(o.chunkBytes));
     const { bytesRead } = await fd.read(buf, 0, want, Number(pos));
     if (bytesRead === 0) break;
+    seen.update(buf.subarray(0, bytesRead));
     records.push(...splitter.push(buf.subarray(0, bytesRead)));
     pos += BigInt(bytesRead);
     if (records.length >= recordBudget) {
@@ -141,15 +160,20 @@ async function readLines(
       break;
     }
   }
+  const discard: ReadOutcome = { records: [], consumed: start, skippingFrom, consumedAnchor: null, more: true, changed: true };
   const after = await fd.stat({ bigint: true });
-  if (after.size < pos) return { records: [], consumed: start, skippingFrom, consumedAnchor: null, more: true, shrank: true };
+  if (after.size < pos) return discard;
+  // Re-read what was read and compare: a rewrite of the same size, or a truncation followed by regrowth
+  // while the chunks were being read, would otherwise hand over lines that mix two versions of the file.
+  // An append is not a change. This doubles the bytes read per poll (bounded by maxBatchBytes).
+  if (pos > start && (await hashRange(fd, start, pos, o.chunkBytes)) !== seen.digest('hex')) return discard;
   if (final && pos >= size && !limited) records.push(...splitter.finish());
   if (records.length > recordBudget) {
     // Cut at a record boundary: everything after it will be read again by the next poll.
     const kept = records.slice(0, recordBudget);
     const last = kept.at(-1);
     const consumed = last === undefined ? start : BigInt(last.byteOffset) + BigInt(last.byteLength);
-    return { records: kept, consumed, skippingFrom: null, consumedAnchor: last?.endAnchor ?? null, more: true, shrank: false };
+    return { records: kept, consumed, skippingFrom: null, consumedAnchor: last?.endAnchor ?? null, more: true, changed: false };
   }
   const finishedFinal = final && records.at(-1)?.unterminated === true;
   return {
@@ -158,7 +182,7 @@ async function readLines(
     skippingFrom: finishedFinal ? null : splitter.skippingFrom,
     consumedAnchor: splitter.consumedAnchor,
     more: limited || pos < size,
-    shrank: false,
+    changed: false,
   };
 }
 
@@ -208,6 +232,7 @@ export async function pollLog(path: string, checkpoint: TailCheckpoint | null, o
     let skippingFrom: bigint | null = null;
     let anchor: ContentAnchor | null = null;
     let readCurrent = true;
+    let continuing = false;
 
     if (checkpoint === null) {
       gen = { file: current, generation: 1, firstLine: null, lastObservedSize: 0n };
@@ -226,6 +251,7 @@ export async function pollLog(path: string, checkpoint: TailCheckpoint | null, o
         } else {
           gen = { file: current, generation: checkpoint.generation, firstLine: checkpoint.firstLine, lastObservedSize: lastSeen };
           start = offset;
+          continuing = true;
           skippingFrom = checkpoint.skipping === null ? null : BigInt(checkpoint.skipping.lineStart);
           anchor = checkpoint.anchor;
         }
@@ -267,7 +293,8 @@ export async function pollLog(path: string, checkpoint: TailCheckpoint | null, o
       if (fst.size > gen.lastObservedSize) gen.lastObservedSize = fst.size;
       gens.set(gen.generation, gen);
       const out = await readLines(fd, fst.size, start, skippingFrom, gen, o, budget, false);
-      if (out.shrank) return unchanged('changed-during-read');
+      // Bytes before the offset rewritten while reading are caught here, not only at the next poll.
+      if (out.changed || (continuing && checkpoint !== null && !(await anchorsHold(fd, checkpoint)))) return unchanged('changed-during-read');
       for (const r of out.records) if (r.headAnchor !== null) gen.firstLine = r.headAnchor;
       records.push(...out.records);
       more = more || out.more;
@@ -336,7 +363,7 @@ async function drainRotated(cp: TailCheckpoint, o: Resolved['options']): Promise
       const gen: GenState = { file: cp.file, generation: cp.generation, firstLine: cp.firstLine, lastObservedSize: fst.size > lastSeen ? fst.size : lastSeen };
       const start = BigInt(cp.offset);
       const out = await readLines(fd, fst.size, start, cp.skipping === null ? null : BigInt(cp.skipping.lineStart), gen, o, o.maxRecords, true);
-      if (out.shrank) continue;
+      if (out.changed) continue;
       for (const r of out.records) if (r.headAnchor !== null) gen.firstLine = r.headAnchor;
       const complete = !out.more && out.consumed >= fst.size;
       return {

@@ -54,7 +54,8 @@ export function parseModLine(text: string): ParsedLine {
   const parts = body.split('|');
   const [, version, kind, ...rest] = parts;
   if (version !== MOD_LINE_VERSION) return invalid('unknown-version', `Versão de protocolo não suportada: ${String(version).slice(0, 16)}`);
-  if (kind === undefined || !(kind in REQUIRED || kind === 'status')) return invalid('unknown-kind', `Tipo desconhecido: ${String(kind).slice(0, 32)}`);
+  // Own properties only: `in` would accept inherited names such as `constructor` (Codex, PR #6).
+  if (kind === undefined || !(Object.hasOwn(REQUIRED, kind) || kind === 'status')) return invalid('unknown-kind', `Tipo desconhecido: ${String(kind).slice(0, 32)}`);
 
   const fields: Record<string, string> = {};
   for (const kv of rest) {

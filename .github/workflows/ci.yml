@@ -49,9 +49,13 @@ jobs:
           work="$RUNNER_TEMP/ax4-logs"; mkdir -p "$work/logs"
           printf 'AURORA-X4|v1|session|campaign=camp-ci|session=s1|event=start|t=0\r\nAURORA-X4|v1|window-begin|read=r1|from=10|to=10\nAURORA-X4|v1|trade|read=r1|t=10|ware=ore|buyer=32|seller=16|price=1000|amount=5\nAURORA-X4|v1|window-end|read=r1|count=1\nparcial' > "$work/logs/synthetic.txt"
           node apps/collector/dist/cli.js logs --synthetic --log "$work/logs/synthetic.txt" --state-dir "$work/state" > logs1.json
-          node -e "const r=JSON.parse(require('fs').readFileSync('logs1.json','utf8')); if(!r.ok||r.result.evidence!=='synthetic'||r.result.trades.length!==1||r.result.trades[0].source!=='extra-ui-api-tradelog') process.exit(1)"
+          node -e "const r=JSON.parse(require('fs').readFileSync('logs1.json','utf8')); const d=r.ok?r.result.deliveries:[]; if(!r.ok||r.result.evidence!=='synthetic'||d.length!==1||d[0].kind!=='trade'||d[0].event.source!=='extra-ui-api-tradelog'||r.result.lastSeq!==1) process.exit(1)"
+          # Sem ACK a entrega continua pendente: a segunda execução não relê o log, mas reentrega.
           node apps/collector/dist/cli.js logs --synthetic --log "$work/logs/synthetic.txt" --state-dir "$work/state" > logs2.json
-          node -e "const r=JSON.parse(require('fs').readFileSync('logs2.json','utf8')); if(!r.ok||r.result.stats.linesRead!==0) process.exit(1)"
+          node -e "const r=JSON.parse(require('fs').readFileSync('logs2.json','utf8')); if(!r.ok||r.result.stats.linesRead!==0||r.result.deliveries.length!==1||r.result.deliveries[0].seq!==1) process.exit(1)"
+          node apps/collector/dist/cli.js logs --synthetic --log "$work/logs/synthetic.txt" --state-dir "$work/state" --ack 1 > ack.json
+          node apps/collector/dist/cli.js logs --synthetic --log "$work/logs/synthetic.txt" --state-dir "$work/state" > logs3.json
+          node -e "const r=JSON.parse(require('fs').readFileSync('logs3.json','utf8')); if(!r.ok||r.result.deliveries.length!==0||r.result.ackedThrough!==1) process.exit(1)"
           set +e; node apps/collector/dist/cli.js logs --log "$work/logs/synthetic.txt" --state-dir "$work/state" > err2.json; code=$?; set -e
           test "$code" = "2"
           grep -q '"TRANSPORT_NOT_HOMOLOGATED"' err2.json

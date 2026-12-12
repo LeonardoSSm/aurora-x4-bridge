@@ -88,20 +88,28 @@ Exit codes:
 
 `aurora-x4-collector logs` acompanha um arquivo de log por offset. Ele grava um checkpoint local e entrega trades
 do protocolo **proposto** `AURORA-X4|v1` (`docs/contracts/log-ingest.md`). No C02.1 o comando aceita **somente
-logs sintéticos**: `--synthetic` é obrigatório, e o resultado traz `evidence: "synthetic"`. Não aponte o comando
-para o log real do jogo: isso pertence ao C02.2, que depende de autorização do PO.
+logs sintéticos**: o transporte `game-log` é recusado, `--synthetic` é obrigatório e o resultado traz
+`evidence: "synthetic"`. `--synthetic` é uma declaração de quem executa, não prova de origem: o comando não tem como
+distinguir um arquivo sintético de um log real. Não aponte o comando para o log real do jogo; isso pertence ao C02.2,
+que depende de autorização do PO.
 
 ```powershell
 $state = "$env:LOCALAPPDATA\aurora-x4\state"   # fora do repositório e fora da pasta do log
 node apps/collector/dist/cli.js logs --synthetic --log .\meu-log-sintetico.txt --state-dir $state --pretty
+# depois de processar as entregas até o seq N (lastSeq do resultado):
+node apps/collector/dist/cli.js logs --synthetic --log .\meu-log-sintetico.txt --state-dir $state --ack N
 ```
 
 - Só linhas completas são consumidas. Truncamento, regravação e rotação abrem uma geração nova e uma lacuna
   explícita.
 - Campanha e sessão vêm só de uma linha `session`, nunca do nome do arquivo.
 - Linhas rejeitadas vão para a quarentena, com o motivo.
-- A entrega é **pelo menos uma vez**: depois de uma falha, deduplique `trades` por `eventId`.
-- Checkpoint corrompido gera exit `3`; `--reset-corrupt-checkpoint` recomeça e registra a lacuna.
+- Cada efeito (trade, quarentena, lacuna, `session-reload`) é uma entrega numerada (`seq`), gravada junto com o
+  checkpoint. Toda execução emite todas as entregas pendentes até o `--ack`. Ler o stdout não confirma nada.
+- A entrega é **pelo menos uma vez**: deduplique por `seq` e, entre execuções, trades por `eventId`.
+- Um coletor por checkpoint: um segundo recebe `CHECKPOINT_LOCKED` (exit `3`); uma escrita concorrente sem lock dá
+  `CHECKPOINT_CONFLICT`.
+- Checkpoint corrompido gera exit `3`; `--reset-corrupt-checkpoint` recomeça, preserva uma cópia e registra a lacuna.
 - Limites e o que não foi medido: `docs/adr/0008-ingestao-incremental-de-logs.md`.
 
 ## Estrutura

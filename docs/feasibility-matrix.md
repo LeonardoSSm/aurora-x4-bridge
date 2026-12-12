@@ -23,7 +23,7 @@ sem mods/workshop instalados. Pesquisa nas páginas oficiais dos mods em 2026-12
 | 11 | Canal live completo (mod próprio → log → tail externo) | **Hipótese** | arquitetura deduzida das duas páginas; nenhum dos mods é servidor | C02, após protocolo |
 | 12 | Efeito de Protected UI off / extensões em `modified` | **Desconhecido — crítico** | nenhuma fonte afirma; "save state: No" das páginas trata de compatibilidade, não de `modified` | protocolo T2–T5 em cópia isolada |
 | 13 | Acesso direto por ChatGPT/agentes | **Não testado, não afirmado** | — | C04 (MCP loopback) |
-| 14 | Ingestão incremental de log (offset, checkpoint, rotação, truncamento, dedup, quarentena) | **Verificado só com logs sintéticos (C02.1)** | `packages/log-ingest`; testes em CI (Ubuntu e Windows); mutação 18/18 | não prova formato, disponibilidade nem segurança do log real; R1 no C02.2 |
+| 14 | Ingestão incremental de log (offset, checkpoint, rotação, truncamento, dedup, quarentena) | **Verificado só com logs sintéticos (C02.1)** | `packages/log-ingest`; testes em CI (Ubuntu e Windows); mutação 18/18 + 31/31 (revisão do PR #6: outbox com ACK, linhagem persistida, janelas íntegras, guardas por caminho físico, escritor único, leitura verificada) | não prova formato, disponibilidade nem segurança do log real; R1 no C02.2 |
 | 15 | Leitura do log sem atrapalhar o jogo no Windows | **Medido só em arquivo sintético** | descritor aberto só durante a leitura; outro escritor consegue append, truncar e renomear; **substituir por rename dá `EPERM`** (ADR 0008) | como o X4 grava e rotaciona o log é desconhecido; medir no C02.2 |
 
 ## Outras referências da issue
@@ -60,8 +60,8 @@ Recomendação: C01 (offline) segue sem dependência do live; C02 só após o pr
 
 ## Conclusão do C02.1
 
-- Infraestrutura de coleta incremental pronta e testada **somente com logs sintéticos**. A CLI recusa o log real
-  (`--synthetic` obrigatório; transporte `game-log` não homologado).
+- Infraestrutura de coleta incremental pronta e testada **somente com logs sintéticos**. A CLI recusa o transporte
+  `game-log` (não homologado) e exige `--synthetic`, que é declaração do operador, não prova de origem.
 - Protocolo de linha `AURORA-X4|v1` proposto, não verificado. Campanha e sessão só por linha explícita.
 - R1, R7 e R9 preparados em `docs/c02-2-protocolo-experimental.md`, **bloqueados** até autorização do PO.
 - A permissão do autor das APIs para um mod próprio dependente segue **não determinada** (exige contato que só o PO

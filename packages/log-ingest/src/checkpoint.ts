@@ -17,8 +17,8 @@ export function checkpointChecksum(file: Omit<LogCheckpointFile, 'checksum'>): s
   return sha256(canonicalJson(file));
 }
 
-export function sealCheckpoint(tail: TailCheckpoint, consumer: unknown, committedAt: string): LogCheckpointFile {
-  const body = { schemaVersion: LOG_CHECKPOINT_SCHEMA_VERSION, tail, consumer, committedAt };
+export function sealCheckpoint(tail: TailCheckpoint, consumer: unknown, committedAt: string, revision = 1): LogCheckpointFile {
+  const body = { schemaVersion: LOG_CHECKPOINT_SCHEMA_VERSION, revision, tail, consumer, committedAt };
   return { ...body, checksum: checkpointChecksum(body) };
 }
 
@@ -71,7 +71,8 @@ export function parseCheckpointFile(text: string): { ok: true; file: LogCheckpoi
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false, errors: ['objeto esperado'] };
   const v = raw as Record<string, unknown>;
   const errors: string[] = [];
-  if (v['schemaVersion'] !== LOG_CHECKPOINT_SCHEMA_VERSION) errors.push('schemaVersion');
+  if (v['schemaVersion'] !== LOG_CHECKPOINT_SCHEMA_VERSION) errors.push(`schemaVersion (esperado ${LOG_CHECKPOINT_SCHEMA_VERSION})`);
+  if (!Number.isSafeInteger(v['revision']) || (v['revision'] as number) < 1) errors.push('revision');
   if (typeof v['committedAt'] !== 'string' || Number.isNaN(Date.parse(v['committedAt']))) errors.push('committedAt');
   if (typeof v['checksum'] !== 'string' || !HEX64.test(v['checksum'])) errors.push('checksum');
   errors.push(...validateTailCheckpoint(v['tail']));

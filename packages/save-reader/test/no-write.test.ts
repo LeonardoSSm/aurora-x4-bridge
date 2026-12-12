@@ -8,8 +8,9 @@ const SOURCE_DIRS = ['packages/contracts/src', 'packages/save-reader/src', 'pack
 // The one module allowed to write: the checkpoint store, confined to the caller's state directory
 // (refused inside a repository or next to the log). Its rules are tested in log-ingest/test/store.test.ts.
 const WRITE_ALLOWED = new Set(['packages/log-ingest/src/checkpoint-store.ts']);
-// Even there, these stay forbidden.
-const ALWAYS_FORBIDDEN = [/child_process/, /\beval\s*\(/, /new Function\s*\(/, /\b(unlink|rm|rmdir|truncate)(Sync)?\s*\(/];
+// Even there, these stay forbidden. The single exception is removing its own lock file (single-writer
+// lock, released only when the token matches): `unlink(this.lockFile)` and nothing else.
+const ALWAYS_FORBIDDEN = [/child_process/, /\beval\s*\(/, /new Function\s*\(/, /\b(unlink|rm|rmdir|truncate)(Sync)?\s*\((?!this\.lockFile\))/];
 
 // Any of these in production code would break the read-only contract of C00.
 const FORBIDDEN = [
@@ -50,5 +51,11 @@ describe('guarda estática: código de produção sem APIs de escrita/execução
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('a exceção do lock não abre brecha: só unlink(this.lockFile) passa', () => {
+    const re = ALWAYS_FORBIDDEN[3] as RegExp;
+    expect(re.test('await unlink(this.lockFile);')).toBe(false);
+    for (const bad of ['await unlink(this.file);', 'unlink(tmp)', 'await rm(dir, { recursive: true })', 'unlinkSync(this.lockFile + x)']) expect(re.test(bad)).toBe(true);
   });
 });

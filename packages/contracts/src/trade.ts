@@ -120,6 +120,17 @@ export class LedgerError extends Error {
  * In-memory reference ledger that pins down the dedup and rollback semantics with tests.
  * Persistence (SQLite) is C03; this class is not meant for production use.
  */
+/**
+ * Lineage of one session known to a ledger: its campaign, and whether a later reload of that campaign
+ * replaced it. This is the minimum a restarted collector needs to keep refusing stale sessions and
+ * sessions reused across campaigns, without keeping the trades themselves.
+ */
+export interface SessionLineageEntry {
+  sessionId: string;
+  campaignId: string;
+  stale: boolean;
+}
+
 export class TradeLedger {
   readonly #entries = new Map<string, LedgerEntry>();
   readonly #gaps: Gap[] = [];
@@ -207,9 +218,48 @@ export class TradeLedger {
     return count;
   }
 
+  /**
+   * Declares that `sessionId` belongs to `campaignId` before any trade arrives (a session start). Same
+   * checks as ingestion: CAMPAIGN_MISMATCH when the session belongs to another campaign, STALE_SESSION when
+   * a reload replaced it. Without this, a session with no trades yet would escape a later reload.
+   */
+  declareSession(sessionId: string, campaignId: string): void {
+    this.#bindSession(sessionId, campaignId);
+  }
+
+  /** Session lineage, in the order sessions were first seen. */
+  lineage(): SessionLineageEntry[] {
+    return [...this.#sessionCampaign].map(([sessionId, campaignId]) => ({ sessionId, campaignId, stale: this.#staleSessions.has(sessionId) }));
+  }
+
+  /**
+   * Merges a lineage persisted by an earlier process. Staleness only grows (a stale session never becomes
+   * fresh again). A session already bound to another campaign is a contradiction: CAMPAIGN_MISMATCH,
+   * nothing merged.
+   */
+  restoreLineage(entries: readonly SessionLineageEntry[]): void {
+    const seen = new Map<string, string>();
+    for (const e of entries) {
+      const bound = seen.get(e.sessionId) ?? this.#sessionCampaign.get(e.sessionId);
+      if (bound !== undefined && bound !== e.campaignId) {
+        throw new LedgerError('CAMPAIGN_MISMATCH', `Linhagem persistida contradiz o ledger: sessão ${e.sessionId} em duas campanhas.`);
+      }
+      seen.set(e.sessionId, e.campaignId);
+    }
+    for (const e of entries) {
+      this.#sessionCampaign.set(e.sessionId, e.campaignId);
+      if (e.stale) this.#staleSessions.add(e.sessionId);
+    }
+  }
+
   /** Records that the source's limited history no longer covers an interval. */
   recordGap(gap: Gap): void {
     this.#gaps.push(gap);
+  }
+
+  /** Status of one event id: active, superseded, or null when never seen. */
+  statusOf(eventId: string): 'active' | 'superseded' | null {
+    return this.#entries.get(eventId)?.status ?? null;
   }
 
   active(): TradeEvent[] {

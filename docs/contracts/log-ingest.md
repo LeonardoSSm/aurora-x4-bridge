@@ -5,6 +5,12 @@
 log real, a disponibilidade da Extra UI API e da Lua Log API nesta build e o comportamento do jogo ao gravar o log
 são desconhecidos até o C02.2 (R1), que depende de autorização expressa do PO.
 
+**Revisão 0.2 (revisão da Aurora no PR #6):** entrega durável com ACK explícito, linhagem de sessões persistida,
+janelas invalidadas por inteiro, guardas de caminho pelo caminho físico, escritor único com detecção de conflito e
+verificação de reescrita durante a leitura. Os schemas do checkpoint e do resultado passaram a `0.2`; um checkpoint
+`0.1` é recusado como corrompido (não há migração: o C02.1 nunca foi homologado, então não existe estado 0.1 a
+preservar).
+
 São três camadas, que não se confundem:
 
 | Camada | Identidade | Pergunta que responde |
@@ -47,10 +53,14 @@ depende das âncoras de conteúdo.
 Regras de corte: só linhas completas são consumidas. Um `CR` sozinho é conteúdo. O BOM só é removido no offset 0.
 Um caractere UTF-8 cortado entre chunks ou entre leituras é decodificado inteiro quando o resto chega.
 
-### Checkpoint — `aurora-x4.log-checkpoint/0.1`
+### Checkpoint — `aurora-x4.log-checkpoint/0.2`
 
 Um arquivo `<logicalName>.checkpoint.json` na pasta de estado. Ele guarda a posição de leitura (`tail`) e o estado
-do consumidor (`consumer`), gravados juntos e de forma atômica: temporário com `O_EXCL`, `fsync`, rename.
+do consumidor (`consumer`), gravados juntos e de forma atômica: temporário com `O_EXCL`, `fsync`, rename. Na CLI,
+`consumer` contém o vínculo, a linhagem de sessões e o outbox de entregas (ver *Entrega*): tudo o que precisa
+sobreviver a um reinício está no mesmo arquivo e muda na mesma gravação.
+
+`revision` começa em 1 e sobe 1 a cada gravação.
 
 | Campo de `tail` | Regra |
 | --- | --- |
@@ -64,10 +74,38 @@ do consumidor (`consumer`), gravados juntos e de forma atômica: temporário com
 `checksum` é o sha256 do JSON canônico (chaves ordenadas) sem o próprio campo. Um checkpoint que não confere, que não
 é JSON, que tem schema desconhecido ou campos inválidos é **corrompido**: a ingestão para (`CHECKPOINT_CORRUPT`).
 Recomeçar exige uma decisão explícita (`onCorruptCheckpoint: 'reset'`, ou `--reset-corrupt-checkpoint` na CLI). O
-arquivo ruim é movido para `.corrupt-<data>`, nunca apagado, e uma lacuna `checkpoint-reset` é registrada.
+arquivo ruim é **copiado** para `.corrupt-<data>` imediatamente antes da primeira gravação que o substitui (se nada
+for gravado, ele fica onde está e a próxima execução decide de novo); nunca é apagado. Uma lacuna `checkpoint-reset`
+é registrada. Entregas pendentes do checkpoint corrompido não são recuperáveis; a lacuna diz isso.
 
-A pasta de estado é recusada quando é relativa, quando fica dentro de um repositório Git, ou quando contém a pasta
-do log ou está dentro dela. A recusa acontece antes de criar qualquer diretório.
+#### Escritor único e conflito
+
+- **Lock:** `<logicalName>.lock`, criado com `O_EXCL`, com `pid`, `hostname`, um token aleatório e a hora. A CLI
+  e `follow` o seguram durante toda a execução. Um segundo coletor recebe `CHECKPOINT_LOCKED` (exit 3) e não lê
+  nada. A liberação só remove o lock se o token for o seu.
+- **Lock abandonado:** quando o processo dono não existe mais **neste computador**, o erro traz `stale: true`. Ele só
+  é quebrado por decisão explícita (`--break-stale-lock`), e o arquivo antigo é movido para `.lock.stale-<data>`.
+  Lock de outro computador nunca é considerado abandonado (não há como verificar). A saída da CLI não traz o nome do
+  computador, só `sameHost`.
+- **Detecção sem lock:** `commit` exige um `load` antes e confere, antes e depois de escrever o temporário, que o
+  arquivo no disco é byte a byte o que foi lido. Se mudou, falha com `CHECKPOINT_CONFLICT` e não grava. Entre a última
+  conferência e o rename ainda existe uma janela de corrida; por isso o lock é a garantia e a conferência é o detector.
+
+#### Pasta de estado
+
+Recusada (`STATE_DIR_REFUSED`, antes de criar qualquer diretório) quando:
+
+- é relativa;
+- fica dentro de um repositório Git;
+- contém a pasta do log ou está dentro dela;
+- contém algum caminho de rotação informado.
+
+Cada regra é conferida duas vezes: no caminho léxico e no **caminho físico**, que é o `realpath` do ancestral
+existente mais próximo seguido dos segmentos que ainda não existem. Assim, symlinks e junctions não contornam a
+recusa em nenhum sentido. A comparação é por segmento (`..estado` é um nome comum, não "pai") e não diferencia
+maiúsculas no Windows.
+
+Limite declarado: a conferência acontece na abertura. Um alias criado ou trocado depois disso (TOCTOU) não é detectado.
 
 ### Lacunas — `LogGap`
 
@@ -84,6 +122,24 @@ ser maior.
 
 Caso indetectável, declarado e testado: arquivo truncado e regravado com bytes **idênticos** até o `offset`. A
 leitura continua como se nada tivesse acontecido.
+
+#### Mudança durante a leitura — `fileState: changed-during-read`
+
+Uma leitura só é entregue se o arquivo não mudou enquanto ela acontecia:
+
+1. a identidade do caminho e a do descritor aberto precisam coincidir;
+2. depois de ler, o trecho lido é lido de novo e o sha256 precisa ser igual (pega reescrita do mesmo tamanho, e
+   truncamento seguido de crescimento, no meio da leitura);
+3. ao continuar de um checkpoint, as âncoras anteriores ao `offset` são conferidas de novo depois da leitura;
+4. o tamanho final não pode ser menor que o que foi lido.
+
+Na dúvida, o resultado é descartado inteiro (nenhum registro, checkpoint intocado) e a próxima leitura decide.
+Um *append* durante a leitura não é mudança. O custo é ler duas vezes cada lote (limitado por `maxBatchBytes`).
+
+Limites declarados: uma mudança que termine antes da segunda leitura e restaure os mesmos bytes é invisível, e bytes
+fora das âncoras (64 bytes antes do `offset`, 4 KiB do início) não são reconferidos. Não há garantia de consistência
+absoluta. Também não se afirma nada sobre bloqueio de arquivo no Windows com o jogo gravando: isso só será medido no
+C02.2.
 
 O arquivo rotacionado só é procurado nos caminhos informados (`rotatedPaths`, `--rotated`). Ele é reconhecido pela
 identidade **e** pelas âncoras, nunca pelo nome.
@@ -116,9 +172,24 @@ mostrar o que o jogo e as APIs expõem de fato. Nenhum campo é inventado antes 
 
 ### Janelas
 
-Os trades só chegam ao ledger como janela completa (`window-begin`, trades, `window-end` com `count` certo). Assim,
-a numeração `occurrence` do `trade-event/0.1` é feita sobre uma leitura inteira da fonte, como o contrato exige.
-Enquanto uma janela está aberta, o checkpoint para antes do `window-begin`, e a próxima leitura a recomeça inteira.
+Os trades só chegam ao ledger como janela completa **e íntegra** (`window-begin`, trades, `window-end` com `count`
+certo). Assim, a numeração `occurrence` do `trade-event/0.1` é feita sobre uma leitura inteira da fonte, como o
+contrato exige.
+
+Uma janela é corrompida, e vai **inteira** para a quarentena com `window-corrupt` (begin, todas as linhas e end),
+quando aparece dentro dela qualquer uma destas:
+
+- linha com UTF-8 inválido ou acima do limite;
+- linha do protocolo malformada, de versão ou tipo desconhecido, ou com o marcador fora de posição;
+- trade de outra leitura (`read` diferente) ou com instante fora de `[from, to]`;
+- `window-end` de outra leitura.
+
+Isso vale mesmo que `count` bata com o subconjunto válido. Linhas estrangeiras legítimas (UTF-8 válido, sem o
+marcador) dentro da janela continuam sendo só contadas e não a invalidam.
+
+Enquanto uma janela está aberta, o checkpoint para antes do `window-begin` e a próxima leitura a recomeça inteira.
+**Nada do trecho não assentado é publicado**: nem quarentena, nem lacuna. A decisão sobre a janela sai uma única vez,
+quando ela fecha.
 
 ## Camada semântica
 
@@ -133,7 +204,14 @@ campo e esse valor não existem no contrato, que não foi alterado.
 - Uma geração nova (truncamento, regravação, rotação) esquece o vínculo.
 - Trades sem vínculo vão para a quarentena com `session-unknown`.
 - O nome do arquivo de log nunca é usado. Um arquivo chamado `campaign=X session=Y.txt` não vincula nada; há teste.
-- O vínculo é guardado no checkpoint junto com a posição, então um reinício continua com ele.
+- Uma linha `session start` também registra a sessão no ledger, com as mesmas verificações da ingestão. Uma sessão
+  já substituída por `loaded`, ou declarada antes em outra campanha, vai para a quarentena (`stale-session` ou
+  `campaign-mismatch`), e as janelas dela também.
+- O vínculo e a **linhagem** (campanha de cada sessão e quais foram substituídas por `loaded`) são guardados no
+  checkpoint junto com a posição. Um processo novo restaura os dois (`TradeLedger.restoreLineage`), então continua
+  recusando sessão antiga e sessão de outra campanha. Uma linhagem que contradiz o ledger em memória dá
+  `CHECKPOINT_MISMATCH`; uma linhagem ausente ou malformada dá `CHECKPOINT_CORRUPT`. Limite: 100 000 sessões por
+  checkpoint.
 
 ### Quarentena — `QuarantineEntry`
 
@@ -143,30 +221,53 @@ descartado em silêncio. Os motivos:
 - **Bytes e forma da linha:** `invalid-utf8`, `oversized`, `marker-unexpected-position`, `unknown-version`,
   `unknown-kind`, `malformed-field`.
 - **Vínculo e janela:** `session-unknown`, `trade-outside-window`, `window-mismatch`, `incomplete-window`,
-  `window-too-large`, `count-mismatch`.
+  `window-too-large`, `count-mismatch`, `window-corrupt`.
 - **Recusados pelo ledger:** `stale-session` e `campaign-mismatch`, o que inclui `MIXED_CAMPAIGNS`.
 
 ## Entrega
 
-**Pelo menos uma vez.** O consumidor confirma um prefixo do lote (`settled`) e devolve seu estado. O checkpoint é
-gravado depois desse prefixo, junto com o estado. Os casos de crash:
+**Pelo menos uma vez, até o ACK.** Dois níveis:
+
+1. **Leitura → consumidor interno.** O consumidor confirma um prefixo do lote (`settled`) e devolve seu estado. O
+   checkpoint é gravado depois desse prefixo, junto com o estado.
+2. **Consumidor interno → consumidor externo (outbox).** Os efeitos do prefixo assentado viram **entregas numeradas**
+   (`seq` 1, 2, 3…, nunca repetido) num outbox que faz parte do estado do consumidor. Elas são gravadas na mesma
+   escrita atômica do checkpoint que passa pelas linhas delas. Entregas são de quatro tipos, em ordem de log:
+   `trade` (evento que ficou ativo agora, novo ou revivido), `quarantine`, `gap` e `session-reload` (controle:
+   o consumidor externo precisa saber que, a partir dali, eventos já exportados daquela campanha com instante
+   posterior a `loadedGameTimeMs` deixaram de valer).
+
+**Escrever no stdout não é ACK.** Toda execução da CLI emite **todas** as entregas pendentes, e elas continuam
+pendentes até o consumidor externo confirmar com `--ack <seq>` (confirma até `seq`, inclusive). Esse modo não lê o
+log. Um ACK além do último `seq` emitido é recusado (`USAGE`). Com `maxPending` entregas pendentes, a leitura para
+(`backpressure: true`) até chegar um ACK.
 
 | Crash | Efeito |
 | --- | --- |
 | antes de processar | o lote volta igual (mesmos `lineId`) |
 | depois de processar, antes de gravar | o lote volta; o ledger conta duplicatas por `eventId` |
 | durante a gravação (temporário escrito, rename não feito) | vale o checkpoint anterior; o lote volta |
-| depois de gravar | nada volta |
+| depois de gravar, antes de emitir no stdout | as entregas estão no outbox e saem na próxima execução |
+| depois de emitir, antes do ACK | as entregas saem de novo (mesmo `seq`) |
+| falha numa passada posterior da mesma execução | as passadas anteriores já gravaram suas entregas; nada se perde |
+| depois do ACK | nada volta |
 
-Exactly-once **não** é prometido. Ele exigiria os efeitos do consumidor e o checkpoint num mesmo armazenamento
-atômico (C03). Na CLI, o ledger vive só durante a execução. Por isso, depois de uma falha, o consumidor de
-`trades` precisa deduplicar por `eventId`.
+Duplicatas são esperadas e identificáveis: mesmo `seq` no outbox; trades com o mesmo `eventId`. Exactly-once
+**não** é prometido. Na CLI, o ledger vive só durante a execução (a linhagem é persistida; os eventos não), então
+deduplicação entre execuções por `eventId` é tarefa do consumidor persistente (C03). Desfazer eventos **já
+exportados** depois de um `loaded` também é dele: a entrega `session-reload` é o evento de controle durável que
+permite isso.
 
 ## Resultados
 
-- `aurora-x4.log-ingest-result/0.1` (`LogIngestResult`): `transport: "synthetic"`, `evidence: "synthetic"`,
+- `aurora-x4.log-ingest-result/0.2` (`LogIngestResult`): `transport: "synthetic"`, `evidence: "synthetic"`,
   `protocolStatus`, `fileState` (`ok` · `missing` · `changed-during-read`), `committedOffset`, `generation`,
-  `binding`, `stats`, `gaps`, `quarantine`, `trades`.
-- `aurora-x4.log-command-result/0.1`: envelope da CLI (`ok`, `passes`, `result` ou `error`).
+  `binding`, `stats` (só desta execução), `deliveries` (todas as pendentes), `lastSeq`, `ackedThrough`,
+  `backpressure`. Os campos `gaps`, `quarantine` e `trades` da 0.1 foram substituídos por `deliveries`.
+- `aurora-x4.log-command-result/0.1`: envelope da CLI (`ok`, `passes`, `result` ou `error`). Códigos novos:
+  `CHECKPOINT_LOCKED` e `CHECKPOINT_CONFLICT` (exit 3).
 
-`transport: "game-log"` existe no tipo para o C02.2, mas é recusado com `TRANSPORT_NOT_HOMOLOGATED`.
+**Transporte `game-log` recusado.** `transport: "game-log"` existe no tipo para o C02.2, mas é recusado com
+`TRANSPORT_NOT_HOMOLOGATED`. `--synthetic` é uma **declaração do operador**, não prova de origem: o código não tem
+como distinguir um arquivo sintético de um log real com o mesmo formato. O que a CLI garante é que o resultado é
+sempre marcado `evidence: "synthetic"` e nunca vale como evidência do jogo.

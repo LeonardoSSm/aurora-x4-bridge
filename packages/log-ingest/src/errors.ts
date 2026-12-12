@@ -7,9 +7,13 @@ export type LogIngestErrorCode =
   | 'CHECKPOINT_MISMATCH'
   /** The state directory is not acceptable (inside a repository, next to the log, not absolute). */
   | 'STATE_DIR_REFUSED'
-  /** Real game logs are not homologated in C02.1. */
+  /** The game-log transport is not homologated in C02.1. */
   | 'TRANSPORT_NOT_HOMOLOGATED'
-  | 'INVALID_OPTION';
+  | 'INVALID_OPTION'
+  /** Another collector holds the single-writer lock of this checkpoint. */
+  | 'CHECKPOINT_LOCKED'
+  /** The checkpoint changed on disk since it was loaded: a concurrent writer was detected. */
+  | 'CHECKPOINT_CONFLICT';
 
 export class LogIngestError extends Error {
   readonly code: LogIngestErrorCode;

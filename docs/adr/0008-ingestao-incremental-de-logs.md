@@ -1,6 +1,7 @@
 # ADR 0008 — Ingestão incremental de logs
 
-- **Status:** proposto (C02.1, issue #5; aguarda homologação da Aurora) · **Data:** 2026-12-12
+- **Status:** proposto (C02.1, issue #5; revisado após a revisão estática da Aurora no PR #6; aguarda homologação) ·
+  **Data:** 2026-12-12
 - **Escopo:** só logs sintéticos. Nada aqui foi medido contra o log real do X4.
 
 ## Contexto
@@ -27,28 +28,59 @@ de linha de comando. Como, quando e se o jogo rotaciona ou trunca esse arquivo �
    - Cada mudança abre uma geração nova e uma lacuna explícita, com limite inferior de bytes perdidos.
 3. **O descritor fica aberto só durante uma leitura.** Ele é aberto com `'r'` e fechado no `finally`. Entre
    leituras, nada fica aberto.
-4. **Pelo menos uma vez, com confirmação do consumidor.**
+4. **Pelo menos uma vez, com confirmação do consumidor e outbox durável até o ACK.**
    - O consumidor confirma um prefixo do lote.
    - O checkpoint é gravado depois desse prefixo, junto com o estado do consumidor, num único arquivo e de forma
      atômica (temporário, `fsync`, rename).
-   - A idempotência física vem do `lineId`; a semântica vem do `eventId` do `trade-event/0.1`.
-   - Exactly-once fica para o C03, quando efeitos e checkpoint puderem estar na mesma transação.
-5. **Janelas completas.** Os trades vão ao ledger só como janela `window-begin`…`window-end` com contagem conferida.
-   Isso preserva a semântica de `occurrence` do contrato. Uma janela aberta segura o checkpoint antes do início
-   dela. Uma janela maior que um lote inteiro vai para a quarentena, para não travar a leitura.
-6. **Campanha e sessão só de linha explícita.** Nada é inferido do nome do arquivo. Uma geração nova esquece o
-   vínculo. Trades sem vínculo vão para a quarentena.
-7. **Checkpoint local e fora do repositório.** A pasta de estado é recusada dentro de um repositório Git e quando se
-   sobrepõe à pasta do log. O `checkpoint-store.ts` é o único módulo do pacote que escreve em disco, o que a guarda
-   estática `no-write.test.ts` verifica.
-8. **Só transporte sintético.** `game-log` é recusado com `TRANSPORT_NOT_HOMOLOGATED`; a CLI exige `--synthetic`.
+   - **Revisão do PR #6:** antes, a CLI gravava o checkpoint e só no fim escrevia o JSON no stdout. Um crash entre
+     as duas coisas, ou uma falha numa passada seguinte, perdia eventos para sempre. Agora os efeitos assentados
+     (trades, quarentena, lacunas, `session-reload`) viram entregas numeradas num **outbox que faz parte do estado
+     do consumidor**. Elas são gravadas na mesma escrita do checkpoint e emitidas em toda execução até um ACK
+     explícito (`--ack <seq>`). Escrever no stdout não é ACK. Com entregas demais pendentes, a leitura para
+     (contrapressão).
+   - A idempotência física vem do `lineId` e do `seq`; a semântica vem do `eventId` do `trade-event/0.1`.
+   - Exactly-once fica para o C03, quando efeitos e checkpoint puderem estar na mesma transação do consumidor.
+5. **Janelas completas e íntegras.** Os trades vão ao ledger só como janela `window-begin`…`window-end` com
+   contagem conferida. Isso preserva a semântica de `occurrence` do contrato. **Revisão do PR #6:** qualquer linha
+   ruim dentro da janela invalida a janela inteira (`window-corrupt`), mesmo que `count` bata com o resto. Linhas
+   estrangeiras legítimas não invalidam. Uma janela aberta segura o checkpoint antes do início dela, e nada do trecho
+   não assentado é publicado. Uma janela maior que um lote inteiro vai para a quarentena, para não travar a leitura.
+6. **Campanha e sessão só de linha explícita, com linhagem persistida.** Nada é inferido do nome do arquivo. Uma
+   geração nova esquece o vínculo, e trades sem vínculo vão para a quarentena. **Revisão do PR #6:** a linhagem
+   (campanha de cada sessão, sessões substituídas por `loaded`) vai no checkpoint. Um processo novo continua
+   recusando sessão antiga e sessão de outra campanha, porque a alternativa (um ledger novo por execução) aceitava
+   as duas.
+7. **Checkpoint local, fora do repositório, com escritor único.**
+   - A pasta de estado é recusada dentro de um repositório Git, quando se sobrepõe à pasta do log e quando contém
+     um caminho de rotação. **Revisão do PR #6:** a comparação também é feita no caminho físico (`realpath` do
+     ancestral existente), por segmento e sem diferenciar maiúsculas no Windows. Antes, um symlink ou junction
+     contornava a recusa, e um nome começando com `..` era tratado como "fora".
+   - **Revisão do PR #6:** um lock `O_EXCL` garante um escritor por checkpoint; lock abandonado só é quebrado por
+     decisão explícita. Independentemente do lock, `revision` e a comparação byte a byte antes do rename detectam
+     um segundo escritor (`CHECKPOINT_CONFLICT`), em vez de sobrescrever em silêncio.
+   - O `checkpoint-store.ts` é o único módulo do pacote que escreve em disco, o que a guarda estática
+     `no-write.test.ts` verifica. A única remoção permitida é `unlink(this.lockFile)`.
+8. **Transporte `game-log` recusado.** `game-log` é recusado com `TRANSPORT_NOT_HOMOLOGATED`, e a CLI exige
+   `--synthetic`. **`--synthetic` é uma declaração do operador, não prova de origem:** o código não distingue um
+   arquivo sintético de um log real no mesmo formato. Por isso o resultado é sempre marcado
+   `evidence: "synthetic"`, e as regras operacionais (não apontar para logs reais) continuam valendo.
+9. **Leitura verificada (revisão do PR #6).** Depois de ler, o trecho é lido de novo e o hash precisa ser igual; ao
+   continuar de um checkpoint, as âncoras são reconferidas depois da leitura. Na dúvida, o resultado é descartado
+   (`changed-during-read`) e a próxima leitura decide.
 
 ## Consequências e limites (declarados, não escondidos)
 
 - **Regravação indetectável:** truncado e regravado com bytes idênticos até o offset. O caso é testado, e a leitura
   continua.
-- **Conteúdo trocado durante uma leitura:** só é percebido na leitura seguinte, se as âncoras mudarem. Uma
-  diminuição de tamanho durante a leitura é detectada na hora (`changed-during-read`, nada é entregue).
+- **Conteúdo trocado durante uma leitura:** reescrita do mesmo tamanho e truncamento seguido de crescimento no
+  trecho lido são detectados na hora, pela segunda leitura (`changed-during-read`, nada é entregue). Bytes antes do
+  offset são reconferidos só nas âncoras. Uma troca que restaure os mesmos bytes antes da segunda leitura é
+  invisível. Não há garantia de consistência absoluta; o custo é ler cada lote duas vezes.
+- **Concorrência:** sem o lock, ainda há uma janela de corrida entre a última conferência e o rename. O lock é a
+  garantia; a conferência é o detector. Lock de outro computador nunca é considerado abandonado.
+- **Guardas de caminho:** conferidas na abertura. Um alias criado ou trocado depois disso (TOCTOU) não é detectado.
+- **Outbox:** um checkpoint corrompido e descartado (`--reset-corrupt-checkpoint`) perde as entregas pendentes
+  dele, e a lacuna `checkpoint-reset` diz isso. O outbox cresce até `maxPending` e então para a leitura.
 - **Rotação sem o caminho do arquivo antigo:** vira lacuna `rotated-unread`. O que não foi lido se perde, mas
   aparece declarado.
 - **Bloqueio no Windows, medido só em arquivo sintético** (`sharing.test.ts`). Com o descritor de leitura aberto,
@@ -59,8 +91,9 @@ de linha de comando. Como, quando e se o jogo rotaciona ou trunca esse arquivo �
   Se o jogo rotacionar o log dessa forma justamente durante uma leitura, a operação do jogo pode falhar. A janela
   é curta (uma leitura), mas **não** é zero. Como o X4 grava o log é desconhecido. Este ADR não afirma que o jogo
   nunca é atrapalhado; isso é medição do R9/R1, no C02.2.
-- **Ledger em memória na CLI:** entre execuções, a deduplicação semântica é do consumidor (por `eventId`). Um
-  armazenamento durável é do C03.
+- **Ledger em memória na CLI:** a linhagem é persistida, mas os eventos não. Entre execuções, a deduplicação
+  semântica é do consumidor (por `eventId`), e desfazer eventos já exportados depois de um `loaded` também: a
+  entrega `session-reload` é o evento de controle durável para isso. Um armazenamento durável é do C03.
 - **Protocolo `AURORA-X4|v1`:** proposto e não verificado. A integração simulada não prova formato, disponibilidade
   nem segurança do log real.
 
@@ -73,3 +106,8 @@ de linha de comando. Como, quando e se o jogo rotaciona ou trunca esse arquivo �
   estado inconsistentes.
 - **Descartar um checkpoint corrompido automaticamente:** esconderia a releitura. A decisão fica explícita e
   registrada como lacuna.
+- **Tratar stdout como ACK (antes da revisão):** perde eventos num crash depois do commit. Rejeitado.
+- **Protocolo de ACK com o checkpoint parado até o ACK (sem outbox):** exigiria reler e reprocessar o log para
+  reentregar, o que muda o resultado quando o ledger da execução anterior não existe mais. O outbox guarda o que foi
+  decidido.
+- **Guardas só no caminho léxico (antes da revisão):** contornáveis por symlink ou junction.

@@ -21,7 +21,9 @@ const tail = (offset = '10'): TailCheckpoint => ({
 
 async function store(faults?: { afterTempWrite?: () => void }): Promise<{ s: FileCheckpointStore; dir: string }> {
   const dir = path.join(await tempDir(), 'state');
-  return { s: await FileCheckpointStore.open(dir, 'synthetic', faults === undefined ? {} : { faults }), dir };
+  const s = await FileCheckpointStore.open(dir, 'synthetic', faults === undefined ? {} : { faults });
+  await s.load(); // commit() exige load() antes (detecção de escritor concorrente)
+  return { s, dir };
 }
 
 describe('FileCheckpointStore (R3: checkpoint versionado, local, atômico)', () => {
@@ -30,14 +32,16 @@ describe('FileCheckpointStore (R3: checkpoint versionado, local, atômico)', () 
     expect(await s.load()).toBeNull();
     await s.commit(tail(), { binding: null }, '2026-12-12T00:00:00.000Z');
     const got = await s.load();
-    expect(got).toMatchObject({ schemaVersion: 'aurora-x4.log-checkpoint/0.1', tail: tail(), consumer: { binding: null } });
+    expect(got).toMatchObject({ schemaVersion: 'aurora-x4.log-checkpoint/0.2', revision: 1, tail: tail(), consumer: { binding: null } });
     expect(got?.checksum).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('crash depois de gravar o temporário e antes do rename: o checkpoint anterior continua íntegro', async () => {
     const { s, dir } = await store({ afterTempWrite: () => { throw new Error('crash simulado'); } });
     const ok = await FileCheckpointStore.open(dir, 'synthetic');
+    await ok.load();
     await ok.commit(tail('10'), null);
+    await s.load();
     await expect(s.commit(tail('15'), null)).rejects.toThrow('crash simulado');
     expect((await ok.load())?.tail.offset).toBe('10');
     expect((await readdir(dir)).some((f) => f.endsWith('.tmp'))).toBe(true); // sobra do crash não atrapalha
@@ -46,7 +50,8 @@ describe('FileCheckpointStore (R3: checkpoint versionado, local, atômico)', () 
   it.each([
     ['JSON truncado', (t: string) => t.slice(0, t.length / 2)],
     ['byte alterado (checksum)', (t: string) => t.replace('"offset": "10"', '"offset": "11"')],
-    ['schema desconhecido', (t: string) => t.replace('aurora-x4.log-checkpoint/0.1', 'aurora-x4.log-checkpoint/9.9')],
+    ['schema desconhecido', (t: string) => t.replace('aurora-x4.log-checkpoint/0.2', 'aurora-x4.log-checkpoint/9.9')],
+    ['schema anterior (0.1) não é lido como 0.2', (t: string) => t.replace('aurora-x4.log-checkpoint/0.2', 'aurora-x4.log-checkpoint/0.1')],
     ['arquivo vazio', () => ''],
   ])('checkpoint corrompido (%s) → CHECKPOINT_CORRUPT, nunca reparado em silêncio', async (_name, mutate) => {
     const { s } = await store();
@@ -69,13 +74,25 @@ describe('FileCheckpointStore (R3: checkpoint versionado, local, atômico)', () 
     await expect((await FileCheckpointStore.open(dir, 'synthetic')).load()).rejects.toMatchObject({ code: 'CHECKPOINT_MISMATCH' });
   });
 
-  it('checkpoint corrompido é movido de lado (preservado para auditoria), nunca apagado', async () => {
+  it('checkpoint corrompido é copiado de lado (preservado para auditoria), nunca apagado; o commit seguinte o substitui', async () => {
     const { s, dir } = await store();
     await writeFile(s.file, 'lixo');
-    const moved = await s.quarantineCorrupt(new Date('2026-12-12T01:02:03.004Z'));
-    expect(await readFile(moved, 'utf8')).toBe('lixo');
-    expect(await s.load()).toBeNull();
+    await expect(s.load()).rejects.toMatchObject({ code: 'CHECKPOINT_CORRUPT' });
+    const copy = await s.preserveCorrupt(new Date('2026-12-12T01:02:03.004Z'));
+    expect(await readFile(copy, 'utf8')).toBe('lixo');
+    expect(await readFile(s.file, 'utf8')).toBe('lixo'); // continua no lugar até um commit
+    await s.commit(tail(), null); // permitido: o arquivo no disco é o mesmo corrompido que foi lido
+    expect((await s.load())?.revision).toBe(1);
     expect((await readdir(dir)).some((f) => f.includes('.corrupt-'))).toBe(true);
+  });
+
+  it('revision cresce 1 por commit; commit sem load() antes é recusado', async () => {
+    const { s, dir } = await store();
+    await s.commit(tail('1'), null);
+    await s.commit(tail('2'), null);
+    expect((await s.load())?.revision).toBe(2);
+    const fresh = await FileCheckpointStore.open(dir, 'synthetic');
+    await expect(fresh.commit(tail('3'), null)).rejects.toMatchObject({ code: 'INVALID_OPTION' });
   });
 
   it('diretório de estado dentro de um repositório Git é recusado (inclusive este repositório)', async () => {

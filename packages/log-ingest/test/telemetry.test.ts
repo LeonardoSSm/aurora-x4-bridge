@@ -65,8 +65,9 @@ describe('R5: linhas do protocolo proposto → TradeEvent (contrato trade-event/
   it.each([
     ['contagem errada', L.session('c', 's') + L.begin('r', '1', '2') + L.trade('r', '1') + L.end('r', 2), 'count-mismatch', 3],
     ['trade fora de janela', L.session('c', 's') + L.trade('r', '1'), 'trade-outside-window', 1],
-    ['trade de outra leitura', L.session('c', 's') + L.begin('r', '1', '2') + L.trade('x', '1') + L.end('r', 0), 'window-mismatch', 1],
-    ['instante fora do intervalo', L.session('c', 's') + L.begin('r', '1', '2') + L.trade('r', '3') + L.end('r', 0), 'window-mismatch', 1],
+    // Revisão da Aurora (PR #6): corrupção interna invalida a janela inteira (begin, linha ruim, end).
+    ['trade de outra leitura', L.session('c', 's') + L.begin('r', '1', '2') + L.trade('x', '1') + L.end('r', 0), 'window-corrupt', 3],
+    ['instante fora do intervalo', L.session('c', 's') + L.begin('r', '1', '2') + L.trade('r', '3') + L.end('r', 0), 'window-corrupt', 3],
     ['fim sem início', L.session('c', 's') + L.end('r', 0), 'window-mismatch', 1],
     ['nova janela antes do fim', L.session('c', 's') + L.begin('a', '1', '1') + L.trade('a', '1') + window('b', 5, 1), 'incomplete-window', 2],
     ['sessão no meio da janela', L.session('c', 's') + L.begin('a', '1', '1') + L.session('c', 's2') + window('b', 5, 1), 'incomplete-window', 1],
@@ -113,7 +114,7 @@ describe('R3: checkpoint confirmado pelo consumidor, crash e replay idempotente'
     const a = await p.run();
     expect(a.settled).toBe(1); // só a linha de sessão está assentada
     expect(a.committed?.offset).toBe(String(Buffer.byteLength(L.session('c', 's'))));
-    expect((await p.store.load())?.consumer).toEqual({ binding: expect.objectContaining({ campaignId: 'c', sessionId: 's' }) });
+    expect((await p.store.load())?.consumer).toMatchObject({ binding: expect.objectContaining({ campaignId: 'c', sessionId: 's' }), lineage: [{ sessionId: 's', campaignId: 'c', stale: false }] });
     await add(ws.log, L.trade('r', '2') + L.end('r', 2));
     // Reinício completo (novo processo: ledger e ingestor novos) retoma do início da janela.
     const restarted = await pipeline(ws);
@@ -139,7 +140,7 @@ describe('R3: checkpoint confirmado pelo consumidor, crash e replay idempotente'
     await expect(p.run({ consumer: crashing })).rejects.toThrow('crash antes do commit');
     expect(await p.store.load()).toBeNull();
     const replay = await p.run();
-    expect(replay.poll.records.map((r) => r.lineId)).toEqual(seen);
+    expect(replay.poll?.records.map((r) => r.lineId)).toEqual(seen);
     expect(p.ingestor.report.stats).toMatchObject({ tradesAdded: 0, tradesDuplicate: 3 });
     expect(p.ledger.active()).toHaveLength(3);
   });
@@ -154,7 +155,7 @@ describe('R3: checkpoint confirmado pelo consumidor, crash e replay idempotente'
     const faulty = await FileCheckpointStore.open(ws.stateDir, 'synthetic', { logPath: ws.log, faults: { afterTempWrite: () => { throw new Error('queda'); } } });
     await expect(p.run({ store: faulty })).rejects.toThrow('queda');
     const again = await p.run();
-    expect(again.poll.records).toHaveLength(4); // a segunda janela inteira de novo
+    expect(again.poll?.records).toHaveLength(4); // a segunda janela inteira de novo
     expect(p.ingestor.report.stats).toMatchObject({ tradesDuplicate: 2, tradesAdded: 0 });
     expect(p.ledger.active()).toHaveLength(4);
   });
@@ -166,7 +167,7 @@ describe('R3: checkpoint confirmado pelo consumidor, crash e replay idempotente'
     await p.run();
     const second = await pipeline(ws);
     const out = await second.run();
-    expect(out.poll.records).toEqual([]);
+    expect(out.poll?.records).toEqual([]);
     expect(out.wrote).toBe(false);
   });
 
@@ -195,7 +196,7 @@ describe('R3: checkpoint confirmado pelo consumidor, crash e replay idempotente'
     for (let i = 0; i < 10; i++) {
       const out = await p.run();
       reasons.push(...p.ingestor.report.quarantine.map((q) => q.reason));
-      if (!out.poll.more) break;
+      if (out.poll?.more !== true) break;
     }
     expect(reasons).toContain('window-too-large');
     expect(p.ledger.active().map((e) => e.gameTimeMs)).toEqual(['100000']); // a janela seguinte foi aceita
@@ -269,7 +270,8 @@ describe('R4/R6: geração do arquivo, rotação e isolamento de campanhas', () 
     const byCampaign = (c: string): string[] => p.ledger.active().filter((e) => e.campaignId === c).map((e) => e.gameTimeMs);
     expect(byCampaign('A')).toEqual(['100000']); // 101000 de a1 foi superseded pelo reload em 100.5
     expect(byCampaign('B')).toEqual(['100000', '101000']); // intocada
-    expect(rep.quarantine.map((q) => q.reason)).toEqual(['stale-session', 'stale-session', 'stale-session']); // a1 depois do reload
+    // a linha "start A/a1" depois do reload e as 3 linhas da janela w3
+    expect(rep.quarantine.map((q) => q.reason)).toEqual(['stale-session', 'stale-session', 'stale-session', 'stale-session']);
   });
 
   it('mesma sessão declarada em outra campanha → quarentena campaign-mismatch, nada atravessa campanhas', async () => {
@@ -277,7 +279,8 @@ describe('R4/R6: geração do arquivo, rotação e isolamento de campanhas', () 
     await put(ws.log, L.session('A', 'x') + window('w1', 1, 1) + L.session('B', 'x') + window('w2', 5, 1));
     const p = await pipeline(ws);
     await p.run();
-    expect(p.ingestor.report.quarantine.map((q) => q.reason)).toEqual(['campaign-mismatch', 'campaign-mismatch', 'campaign-mismatch']);
+    // a linha session B/x e as 3 linhas da janela w2
+    expect(p.ingestor.report.quarantine.map((q) => q.reason)).toEqual(['campaign-mismatch', 'campaign-mismatch', 'campaign-mismatch', 'campaign-mismatch']);
     expect(p.ledger.active().map((e) => e.campaignId)).toEqual(['A']);
   });
 });

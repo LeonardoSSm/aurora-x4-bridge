@@ -13,8 +13,10 @@ import type { TradeEvent } from './trade.js';
  * in several lines (overlapping windows). Trades are deduplicated by `eventId` only.
  */
 
-export const LOG_CHECKPOINT_SCHEMA_VERSION = 'aurora-x4.log-checkpoint/0.1' as const;
-export const LOG_INGEST_RESULT_SCHEMA_VERSION = 'aurora-x4.log-ingest-result/0.1' as const;
+// 0.2 (revisão da Aurora no PR #6): checkpoint ganhou `revision` (detecção de escritor concorrente); o
+// resultado troca trades/quarantine/gaps soltos por entregas numeradas de um outbox durável, até ACK.
+export const LOG_CHECKPOINT_SCHEMA_VERSION = 'aurora-x4.log-checkpoint/0.2' as const;
+export const LOG_INGEST_RESULT_SCHEMA_VERSION = 'aurora-x4.log-ingest-result/0.2' as const;
 
 /**
  * Where the lines come from.
@@ -69,6 +71,11 @@ export interface TailCheckpoint {
 /** What is persisted after the consumer confirmed a batch: position and consumer state together. */
 export interface LogCheckpointFile {
   schemaVersion: typeof LOG_CHECKPOINT_SCHEMA_VERSION;
+  /**
+   * Starts at 1 and grows by 1 at every commit. A commit is refused (CHECKPOINT_CONFLICT) when the file on
+   * disk no longer has the revision this writer loaded: a second writer is detected, never overwritten.
+   */
+  revision: number;
   tail: TailCheckpoint;
   /** Opaque JSON state of the consumer, consistent with `tail.offset`. */
   consumer: unknown;
@@ -141,6 +148,12 @@ export type QuarantineReason =
   | 'incomplete-window'
   | 'window-too-large'
   | 'count-mismatch'
+  /**
+   * The window carried a line that breaks it (trade of another read or outside the declared interval,
+   * malformed or unknown protocol line, invalid UTF-8, over-limit line). The whole window is rejected,
+   * even when `count` matches the valid subset.
+   */
+  | 'window-corrupt'
   | 'stale-session'
   | 'campaign-mismatch';
 
@@ -173,6 +186,22 @@ export interface LogIngestStats {
   reloads: number;
 }
 
+/**
+ * One item of the durable outbox. `seq` grows by 1 per delivery of a stream and never repeats. A delivery
+ * is re-emitted on every run until the consumer acknowledges it (ACK through a seq); duplicates are
+ * expected and are recognised by `seq` (and, for trades, by `eventId`).
+ */
+export type LogDelivery =
+  | { seq: number; kind: 'trade'; event: TradeEvent }
+  | { seq: number; kind: 'quarantine'; entry: QuarantineEntry }
+  | { seq: number; kind: 'gap'; gap: LogGap }
+  /**
+   * Control event: a save of `campaignId` was loaded at `loadedGameTimeMs` by session `sessionId`. The
+   * consumer must supersede the events of that campaign with `gameTimeMs` after it that came from other
+   * sessions, including events it received in earlier deliveries.
+   */
+  | { seq: number; kind: 'session-reload'; campaignId: string; sessionId: string; loadedGameTimeMs: Int64String };
+
 export interface LogIngestResult {
   schemaVersion: typeof LOG_INGEST_RESULT_SCHEMA_VERSION;
   transport: LogTransport;
@@ -185,10 +214,16 @@ export interface LogIngestResult {
   committedOffset: Int64String;
   generation: number;
   binding: SessionBinding | null;
+  /** Counts of this run only. */
   stats: LogIngestStats;
-  gaps: LogGap[];
-  quarantine: QuarantineEntry[];
-  trades: TradeEvent[];
+  /** Every delivery not yet acknowledged, oldest first (also those emitted by earlier runs). */
+  deliveries: LogDelivery[];
+  /** Highest seq ever assigned (0 when none). ACK accepts at most this value. */
+  lastSeq: number;
+  /** Highest seq acknowledged so far (0 when none). */
+  ackedThrough: number;
+  /** True when reading stopped because the outbox reached its limit; acknowledge to continue. */
+  backpressure: boolean;
 }
 
 /** A trade line before campaign/session binding (protocol layer). */
@@ -212,6 +247,8 @@ export type LogCommandErrorCode =
   | 'STATE_DIR_REFUSED'
   | 'TRANSPORT_NOT_HOMOLOGATED'
   | 'INVALID_OPTION'
+  | 'CHECKPOINT_LOCKED'
+  | 'CHECKPOINT_CONFLICT'
   | 'INTERNAL';
 
 /** Output of `aurora-x4-collector logs`: one JSON object in stdout. */

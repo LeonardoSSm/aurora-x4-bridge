@@ -31,7 +31,7 @@ describe('follow(): contrapressão e limites (R3)', () => {
     const store = await FileCheckpointStore.open(ws.stateDir, 'synthetic', { logPath: ws.log });
     const ac = new AbortController();
     for await (const out of follow({ path: ws.log, store, consumer: slow, logicalName: 'synthetic', maxRecords: 8, intervalMs: 5, signal: ac.signal })) {
-      if (!out.poll.more) ac.abort();
+      if (out.poll?.more !== true) ac.abort();
     }
     expect(maxInFlight).toBe(1);
     expect(Math.max(...sizes)).toBeLessThanOrEqual(8);
