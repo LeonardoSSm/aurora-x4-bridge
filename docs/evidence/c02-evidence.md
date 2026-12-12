@@ -138,8 +138,9 @@ A integração simulada **não prova** formato, disponibilidade nem segurança d
 
 ## 6. Instalação limpa (verificado)
 
-Preenchido abaixo com o resultado de `git clone` do commit do PR, seguido de
-`pnpm install --frozen-lockfile --offline` e `pnpm check`.
+`git clone` da branch no commit `cac1062` para uma pasta temporária **fora** de qualquer repositório, seguido de
+`pnpm install --frozen-lockfile --offline` (exit 0) e `pnpm check` (exit 0; 19 arquivos, 243 testes). No clone,
+o teste que recusa a pasta de estado "dentro deste repositório" usou o `.git` do próprio clone.
 
 ## 7. CI
 
