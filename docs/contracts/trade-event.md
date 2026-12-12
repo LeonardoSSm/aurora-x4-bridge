@@ -10,10 +10,10 @@ Coleta real é C01 (save) e C02 (live). Nenhum dado live foi coletado no C00.
 | `schemaVersion` | `"aurora-x4.trade-event/0.1"` | muda a cada quebra de contrato |
 | `eventId` | hex sha256 | `sha256(schemaVersion ␟ tuplo canônico ␟ occurrence)`; independe de fonte e sessão |
 | `campaignId` | string | `savegame/info/game@guid` |
-| `sessionId` | string | linhagem de jogo contínuo; nova a cada carregamento de save |
+| `sessionId` | string | linhagem de jogo contínuo; nova a cada carregamento de save; **pertence a uma única campanha** |
 | `gameTimeMs` | int64 string | `gameTime` em **ms inteiros** (string decimal, sem float) |
 | `ware` | string | id do ware (`ore`, `energycells`, …) |
-| `buyerId`, `sellerId` | int64 string \| null | id de 64 bits em decimal; `null` quando a fonte não nomeia objeto (Extra UI API devolve `0`) |
+| `buyerId`, `sellerId` | uint64 string \| null | id de objeto **sem sinal**, decimal canônico em 1..2^64-1 (`isUInt64IdString`); `null` quando a fonte não nomeia objeto (Extra UI API devolve `0`). Zero, negativos, zeros à esquerda, valores ≥ 2^64 e números JS são recusados |
 | `unitPriceCents` | int64 string | preço **unitário** em centavos, inteiro |
 | `quantity` | int64 string | unidades, > 0 |
 | `occurrence` | inteiro ≥ 0 | índice entre tuplos idênticos no mesmo instante, dentro de uma leitura |
@@ -48,7 +48,10 @@ a janela recua um frame e a dedup continua correta para o grupo completo.
 ## Rollback ao recarregar save
 
 1. O coletor detecta carregamento quando o `gameTime` da fonte retrocede, ou por sinal explícito do adaptador.
-2. Abre nova `sessionId`. Tudo com `gameTimeMs > instante carregado` em sessões anteriores vira `superseded`
+   O rollback é sempre **por campanha**: `reload(campaignId, novaSessão, instante)`.
+2. Abre nova `sessionId` (vinculada à campanha). Tudo **da mesma campanha** com `gameTimeMs > instante carregado`
+   em sessões anteriores vira `superseded`; eventos de outras campanhas nunca são tocados. Uma sessão já vinculada a
+   outra campanha, ou um lote que misture campanhas, é recusado com erro
    (mantido para auditoria, fora dos agregados) e uma lacuna `reason: "reload"` é registrada.
 3. Trades novos da nova linha do tempo entram normalmente. Um tuplo **idêntico** a um superseded (mesmo instante,
    mesmos campos) é indistinguível e é "revivido" sob a nova sessão — decisão deliberada, testada.
@@ -58,13 +61,13 @@ a janela recua um frame e a dedup continua correta para o grupo completo.
 O jogo mantém histórico limitado (a Extra UI API documenta que trades antigos saem do log e que um load descarta
 parte deles). O coletor:
 
-- não assume completude: registra `Gap { fromGameTimeMs, toGameTimeMs, reason: "history-truncated" }` quando o
+- não assume completude: registra `Gap { campaignId, sessionId, fromGameTimeMs, toGameTimeMs, reason: "history-truncated" }` quando o
   trade mais antigo disponível é posterior ao último visto;
 - mantém cópia própria (persistência é C03).
 
 ## Snapshot × live
 
-Dados de snapshot (`aurora-x4.snapshot/0.1`) e eventos live nunca dividem o mesmo objeto. Trades extraídos de um
+Dados de snapshot (`aurora-x4.snapshot/0.2`) e eventos live nunca dividem o mesmo objeto. Trades extraídos de um
 save são `source: "save-economylog"`; a freshness do snapshot é o `gameTimeMs` do save, a de um evento live é o
 próprio `gameTimeMs` + `observedAt`.
 
@@ -72,3 +75,6 @@ próprio `gameTimeMs` + `observedAt`.
 
 `packages/contracts/test/trade.test.ts`: idênticos no mesmo instante, determinismo entre fontes/sessões,
 sensibilidade a cada campo, janelas sobrepostas, rollback/superseded/lacuna/revival, validação de tipos.
+`packages/contracts/test/regressions-c00-review.test.ts` (revisão do PR #2): IDs uint64 (0, negativo, 2^63, 2^64-1,
+estouro, números JS inseguros), concordância normalizador × validador, rollback isolado entre duas campanhas,
+sessão/lote de campanha única, conversão créditos→centavos com limites de int64.

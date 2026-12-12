@@ -40,6 +40,32 @@ export function parseMoneyCents(raw: string): Int64String | null {
   return toInt64String(raw);
 }
 
+/**
+ * Converts a whole-credit amount to cents (×100) in BigInt. Returns null for non-integers and when
+ * the result does not fit in signed 64 bits. Only call this once the source unit is confirmed to be
+ * credits: an unconfirmed raw value must stay raw (see MoneyObservation).
+ */
+export function creditsToCents(rawCredits: string): Int64String | null {
+  const credits = toInt64String(rawCredits);
+  if (credits === null) return null;
+  return toInt64String(BigInt(credits) * 100n);
+}
+
+/** Unsigned 64-bit object id as a canonical decimal string, 1..2^64-1 (0 means "no object" → null). */
+export type UInt64IdString = string;
+
+const CANONICAL_UNSIGNED = /^[1-9]\d*$/;
+
+/**
+ * Canonical X4 object id: decimal string without sign or leading zeros, in 1..2^64-1.
+ * This is exactly the set of non-null values `normalizeX4Id` can return.
+ */
+export function isUInt64IdString(value: unknown): value is UInt64IdString {
+  if (typeof value !== 'string' || !CANONICAL_UNSIGNED.test(value)) return false;
+  const v = BigInt(value);
+  return v >= 1n && v <= UINT64_MAX;
+}
+
 const SAVE_ID = /^\[0x([0-9a-fA-F]{1,16})\]$/;
 
 /**
@@ -55,7 +81,7 @@ const SAVE_ID = /^\[0x([0-9a-fA-F]{1,16})\]$/;
  * `0` means "no object" in the Extra UI API trade log and is returned as null.
  * Returns undefined when the input is not a valid id at all (caller decides how to report it).
  */
-export function normalizeX4Id(raw: string | number | bigint): Int64String | null | undefined {
+export function normalizeX4Id(raw: string | number | bigint): UInt64IdString | null | undefined {
   let value: bigint;
   if (typeof raw === 'bigint') {
     value = raw;

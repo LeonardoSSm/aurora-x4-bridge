@@ -35,7 +35,7 @@ async function writeTmp(name: string, content: string | Buffer): Promise<string>
 describe('extração sobre fixture sintética', () => {
   it('extrai metadados, dinheiro, naves e cross-checks', async () => {
     const s = await readSaveSnapshot(SYNTHETIC, { now: () => new Date('2026-01-01T00:00:00Z') });
-    expect(s.schemaVersion).toBe('aurora-x4.snapshot/0.1');
+    expect(s.schemaVersion).toBe('aurora-x4.snapshot/0.2');
     expect(s.kind).toBe('snapshot');
     expect(s.freshness).toEqual({ kind: 'snapshot', gameTimeMs: '12345678', savedAt: new Date(1797000000 * 1000).toISOString() });
     expect(s.campaign).toMatchObject({
@@ -53,8 +53,8 @@ describe('extração sobre fixture sintética', () => {
       { id: 'ego_dlc_boron', version: '900' },
     ]);
     expect(s.campaign.extensionHistory).toHaveLength(2);
-    expect(s.player.money).toEqual({ amountCents: '123456789', unit: 'cents', unitConfidence: 'inferred' });
-    expect(s.player.factionAccount?.amountCents).toBe('123456789');
+    expect(s.player.money).toEqual({ raw: '123456789', unit: 'unknown', likelyUnit: 'credits', amountCents: null });
+    expect(s.player.factionAccount?.raw).toBe('123456789');
 
     // 4 player ships: 2 in space, 1 carrier, 1 docked inside the carrier. NPC ship and station excluded.
     expect(s.ships.map((x) => x.code)).toEqual(['FIX-001', 'FIX-002', 'FIX-003', 'FIX-004']);

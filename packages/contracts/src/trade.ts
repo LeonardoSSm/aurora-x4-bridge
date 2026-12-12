@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isInt64String, type Int64String } from './primitives.js';
+import { isInt64String, isUInt64IdString, type Int64String, type UInt64IdString } from './primitives.js';
 
 /**
  * Incremental trade contract (specification for C01/C02; reference implementation only in C00).
@@ -18,8 +18,9 @@ export interface TradeObservation {
   campaignId: string;
   gameTimeMs: Int64String;
   ware: string;
-  buyerId: Int64String | null;
-  sellerId: Int64String | null;
+  /** Unsigned 64-bit object id (1..2^64-1) as decimal string; null when the source names no object. */
+  buyerId: UInt64IdString | null;
+  sellerId: UInt64IdString | null;
   unitPriceCents: Int64String;
   quantity: Int64String;
 }
@@ -77,7 +78,7 @@ export function validateTradeEvent(value: unknown): string[] {
     if (!isInt64String(v[k])) errors.push(`${k}: int64 decimal string required`);
   }
   for (const k of ['buyerId', 'sellerId']) {
-    if (v[k] !== null && !isInt64String(v[k])) errors.push(`${k}: int64 decimal string or null required`);
+    if (v[k] !== null && !isUInt64IdString(v[k])) errors.push(`${k}: uint64 decimal string (1..2^64-1) or null required`);
   }
   if (isInt64String(v['quantity']) && BigInt(v['quantity']) <= 0n) errors.push('quantity: must be > 0');
   if (isInt64String(v['unitPriceCents']) && BigInt(v['unitPriceCents']) < 0n) errors.push('unitPriceCents: must be >= 0');
@@ -97,6 +98,7 @@ export interface LedgerEntry {
 }
 
 export interface Gap {
+  campaignId: string;
   sessionId: string;
   fromGameTimeMs: Int64String;
   toGameTimeMs: Int64String;
@@ -110,9 +112,23 @@ export interface Gap {
 export class TradeLedger {
   readonly #entries = new Map<string, LedgerEntry>();
   readonly #gaps: Gap[] = [];
+  /** Every session belongs to exactly one campaign; rollback never crosses campaigns. */
+  readonly #sessionCampaign = new Map<string, string>();
+
+  #bindSession(sessionId: string, campaignId: string): void {
+    const bound = this.#sessionCampaign.get(sessionId);
+    if (bound !== undefined && bound !== campaignId) {
+      throw new Error(`Sessão ${sessionId} já pertence a outra campanha; uma sessão não pode atravessar campanhas.`);
+    }
+    this.#sessionCampaign.set(sessionId, campaignId);
+  }
 
   /** Ingests one read. Returns how many events were new (re-observed ids are ignored or revived). */
   ingest(read: { sessionId: string; source: TradeSource; observedAt: string; trades: readonly TradeObservation[] }): { added: number; duplicates: number; revived: number } {
+    const campaigns = new Set(read.trades.map((t) => t.campaignId));
+    if (campaigns.size > 1) throw new Error('Um lote de ingestão não pode misturar campanhas.');
+    const [campaignId] = campaigns;
+    if (campaignId !== undefined) this.#bindSession(read.sessionId, campaignId);
     let added = 0;
     let duplicates = 0;
     let revived = 0;
@@ -140,16 +156,18 @@ export class TradeLedger {
   }
 
   /**
-   * A save was loaded: game time jumps back to `loadedGameTimeMs`. Everything observed after that
-   * instant in earlier sessions did not happen in the loaded timeline and is superseded (kept for audit).
+   * A save of `campaignId` was loaded: game time jumps back to `loadedGameTimeMs`. Everything of that
+   * campaign observed after that instant in earlier sessions did not happen in the loaded timeline and is
+   * superseded (kept for audit). Events of other campaigns are never touched.
    */
-  reload(newSessionId: string, loadedGameTimeMs: Int64String): number {
+  reload(campaignId: string, newSessionId: string, loadedGameTimeMs: Int64String): number {
+    this.#bindSession(newSessionId, campaignId);
     const cut = BigInt(loadedGameTimeMs);
     let count = 0;
     let maxSeen = -1n;
     for (const entry of this.#entries.values()) {
       const t = BigInt(entry.event.gameTimeMs);
-      if (entry.status === 'active' && t > cut && entry.event.sessionId !== newSessionId) {
+      if (entry.event.campaignId === campaignId && entry.status === 'active' && t > cut && entry.event.sessionId !== newSessionId) {
         entry.status = 'superseded';
         entry.supersededBy = newSessionId;
         count++;
@@ -157,7 +175,7 @@ export class TradeLedger {
       }
     }
     if (count > 0) {
-      this.#gaps.push({ sessionId: newSessionId, fromGameTimeMs: loadedGameTimeMs, toGameTimeMs: maxSeen.toString(), reason: 'reload' });
+      this.#gaps.push({ campaignId, sessionId: newSessionId, fromGameTimeMs: loadedGameTimeMs, toGameTimeMs: maxSeen.toString(), reason: 'reload' });
     }
     return count;
   }

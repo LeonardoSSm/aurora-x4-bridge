@@ -29,6 +29,8 @@ export interface ReadOptions {
   maxDepth?: number;
   /** Max player ships kept in memory. Default 100 000. */
   maxShips?: number;
+  /** Max <patch> entries kept from info/patches. Default 10 000. */
+  maxExtensions?: number;
   /** Clock override for tests. */
   now?: () => Date;
 }
@@ -39,6 +41,7 @@ const DEFAULTS = {
   timeoutMs: 300_000,
   maxDepth: 512,
   maxShips: 100_000,
+  maxExtensions: 10_000,
 } as const;
 
 function mapStreamError(e: unknown, timedOut: boolean, timeoutMs: number): SaveReadError {
@@ -98,7 +101,7 @@ export async function readSaveSnapshot(inputPath: string, options: ReadOptions =
       },
     });
 
-    const extractor = new SaveExtractor({ maxDepth: o.maxDepth, maxShips: o.maxShips });
+    const extractor = new SaveExtractor({ maxDepth: o.maxDepth, maxShips: o.maxShips, maxExtensions: o.maxExtensions });
     const parser = new SaxesParser({ xmlns: false, position: true });
     parser.on('doctype', () => {
       throw new SaveReadError('XML_DOCTYPE_FORBIDDEN', 'DOCTYPE/DTD não é aceito em saves (proteção contra entidades externas e expansão).');

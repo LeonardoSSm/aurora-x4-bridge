@@ -3,6 +3,10 @@
 Executor: Helena (Claude Code). Data: 2026-12-12. Máquina: Windows 11 Pro, Node v24.14.0, pnpm 9.15.9.
 Dados pessoais (caminhos, Steam ID, nome do jogador, GUID da campanha, nomes de naves) foram omitidos.
 
+> **Ciclo de correção (revisão de homologação da Aurora no PR #2).** As §§1 e 3 descrevem o commit original
+> `1759742`; a §6 descreve a correção dos três bloqueadores P1 e a §7 o CI. Onde a §3 dizia "centavos —
+> inferido", leia a §6.1: a inferência estava errada e o saldo agora é emitido bruto, com unidade desconhecida.
+
 ## 1. Verificações do repositório
 
 Instalação limpa (sem `node_modules`/`dist`) e pipeline completo:
@@ -76,6 +80,7 @@ Saída (redigida):
                 "extensions": ["ego_dlc_split", "ego_dlc_pirate", "ego_dlc_timelines", "ego_dlc_terran", "ego_dlc_boron"] },
   "player": { "money": { "amountCents": "17493046", "unit": "cents", "unitConfidence": "inferred" },
               "factionAccount": { "amountCents": "17493046", "unit": "cents", "unitConfidence": "inferred" } },
+  // ↑ saída do snapshot/0.1 — rótulo "cents" ERRADO, corrigido no snapshot/0.2 (§6.1)
   "ships": "12 naves: 8 ship_m (inclui mineradoras ship_arg_m_miner_solid_01_a_macro), 3 ship_s, 1 ship_l",
   "crossChecks": [
     { "name": "stats.ships_owned == ships.length", "expected": "12", "actual": "12", "ok": true },
@@ -99,9 +104,95 @@ Supply Chain View 0.6.0 (Nexus 2371), X4 AI Assistant Toolkit 4.1.0 (Nexus 2186)
 
 | Item | Por quê | Como fechar |
 | --- | --- | --- |
-| Unidade de `player@money` (centavos) | inferida; precisa da UI do jogo | PO abre o quicksave e confirma 174.930,46 Cr |
+| Unidade de `player@money` | evidência aponta créditos (§6.1), sem comparação com a UI do mesmo save | PO compara `raw` com o saldo exibido no jogo para um save inspecionado |
 | Qualquer comportamento live | exige instalar mods / mudar Protected UI Mode | protocolo isolado com autorização do PO |
 | Efeito em `modified` | idem | protocolo T2–T5 |
-| CI no GitHub | depende do primeiro push/PR | verificar o run do workflow no PR |
 | Semântica de `v`, `b`, `bmax` no `economylog` | fora do escopo do C00 | C01 |
-| Dependência de mods de terceiros por API (licença) | permissões exigem contato com o autor | PO/Aurora antes do C02 |
+| Dependência de mods de terceiros por API (licença) | permissões não tratam do uso como dependência (ADR 0006 §6) | confirmação escrita do autor antes do C02 |
+| Alteração concorrente do save durante a leitura | não detectada (o jogo pode regravar o quicksave a qualquer momento, ver §6.4) | C01: stat/hash antes e depois, rejeitar ou repetir |
+| Limite de tamanho de token XML | saxes acumula o atributo/texto corrente; memória não é O(profundidade + naves) absoluto | C01 |
+
+## 6. Correção dos bloqueadores da revisão (PR #2)
+
+Cada bloqueador foi **reproduzido com teste falhando antes da correção** (19 testes novos falharam no código
+`1759742`), depois corrigido. Testes: `packages/contracts/test/regressions-c00-review.test.ts` e
+`packages/save-reader/test/regressions-c00-review.test.ts`.
+
+### 6.1 P1 — unidade do saldo
+
+- Antes: `#money` rotulava o valor bruto como `{ amountCents, unit: "cents", unitConfidence: "inferred" }`.
+- Agora (`aurora-x4.snapshot/0.2`): `{ raw, unit: "unknown", likelyUnit: "credits", amountCents: null }`, nota no
+  `fields`, cross-checks comparam `raw` com `raw`. Conversão `creditsToCents` (BigInt ×100, recusa estouro de
+  int64) existe e está testada, **mas não é aplicada** até a confirmação (`PLAYER_MONEY_UNIT = 'unknown'`).
+- Nova evidência real (ordem de grandeza de `stat trade_value` em 2 quicksaves) em `docs/save-schema-x4-9.00.md`.
+- Corrigidos: contrato, extrator, testes antigos, `docs/contracts/snapshot.md` (saída regenerada pela CLI),
+  schema, matriz, README, ADR 0003.
+
+### 6.2 P1 — rollback entre campanhas
+
+- Antes: `reload(sessão, instante)` invalidava eventos de **qualquer** campanha após o instante.
+- Agora: `reload(campaignId, sessão, instante)` só toca a campanha indicada; `Gap` tem `campaignId`; uma sessão
+  fica vinculada a uma campanha (reuso em outra campanha → erro); lote de ingestão com campanhas misturadas → erro.
+- Teste: campanhas A e B intercaladas; recarregar A em 1500 invalida só `A@3000`; B intacta.
+
+### 6.3 P1 — IDs contraditórios
+
+- Antes: `normalizeX4Id` produzia uint64, mas `validateTradeEvent` exigia int64 com sinal (recusava 2^63..2^64-1 e
+  aceitava "0" e negativos).
+- Agora: `isUInt64IdString` (decimal canônico, 1..2^64-1) para `buyerId`/`sellerId`; dinheiro continua int64.
+- Testes: 0, -1, 2^63, 2^64-1, 2^64, zeros à esquerda, número JS, `2^53+2`; id máximo normalizado passa no ledger e
+  no validador.
+
+### 6.4 Comentários do Codex e complementos
+
+- `<stats>`: só `ships_owned` e `money_player` são retidos. Teste com 500 000 stats: **55,9 MB retidos antes**,
+  < 4 MB depois.
+- `info/patches`: limite `maxExtensions` (padrão 10 000) → `LIMIT_EXCEEDED`.
+- ADR 0004 registra que memória não é O(profundidade + naves) absoluto (token gigante) e a falta de detecção de
+  alteração concorrente; ADR 0006 separa redistribuição, modificação e uso como dependência.
+
+### 6.5 Mutações
+
+| Mutação temporária | Resultado |
+| --- | --- |
+| remover o filtro `campaignId` do `reload` | 1 teste falhou (campanha B invalidada) |
+| validar IDs com `isInt64String` | 4 testes falharam |
+| reter todos os `<stat>` | teste de memória falhou |
+
+Arquivos restaurados e conferidos idênticos (`cmp`).
+
+### 6.6 Verificações locais
+
+```text
+$ pnpm install --frozen-lockfile && pnpm check      (sem node_modules/dist)
+> eslint .                          → 0 problemas
+> tsc -p tsconfig.json --noEmit     → 0 erros
+> vitest run                        → Test Files 7 passed (7) · Tests 74 passed (74)
+> tsc -b tsconfig.build.json        → ok
+exit=0
+```
+
+`vitest run` repetido mais 3×: 74/74.
+
+### 6.7 Save real, novamente (somente cópia)
+
+O jogo estava **aberto** durante este ciclo (processo iniciado às 11:49) e regravou o quicksave às 15:02, depois do
+ciclo anterior. Por isso o SHA-256 do original mudou de `F738…6C6E` para `6FE0…2DD4`: escrita do próprio jogo,
+não do leitor (que só abriu cópias). Procedimento repetido sobre o quicksave atual:
+
+| Medida | Valor |
+| --- | --- |
+| SHA-256 do original antes da cópia | `6FE097BAD91F583205A1B1875A49E01BA260521A0D64E4B6EAE531F10FE52DD4` (65.810.942 bytes, mtime 15:02:34) |
+| SHA-256 da cópia | idêntico |
+| SHA-256 do original depois da leitura | idêntico; tamanho e mtime inalterados |
+| Leitura da cópia com `--max-old-space-size=48` | exit 0, 8,2 s, 546.423.601 bytes XML |
+| Resultado | `modified: false`, 14 naves, `money.raw = "18145258"` (`unit: "unknown"`), 3/3 cross-checks ok, 0 avisos |
+
+A cópia do ciclo anterior (`F738…`) também foi relida com o código novo: 12 naves, `raw = "17493046"`, 3/3 ok.
+
+## 7. CI no GitHub
+
+| Commit | Run | Resultado |
+| --- | --- | --- |
+| `1759742` (original) | [49006554398](https://github.com/LeonardoSSm/aurora-x4-bridge/actions/runs/49006554398) | 4/4 jobs com sucesso (ubuntu Node 22, ubuntu Node 24, windows Node 24, no-sensitive-files) |
+| correção dos bloqueadores | ver comentário de homologação no PR #2 | registrado após o push |

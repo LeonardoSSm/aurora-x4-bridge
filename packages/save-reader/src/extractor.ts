@@ -1,13 +1,15 @@
 import {
+  creditsToCents,
   normalizeX4Id,
-  parseMoneyCents,
+  toInt64String,
   toGameTimeMs,
   type CampaignMetadata,
   type CrossCheck,
   type ExtensionRef,
   type FieldReport,
   type Freshness,
-  type MoneyValue,
+  type MoneyObservation,
+  type MoneyUnit,
   type PlayerSnapshot,
   type ShipClass,
   type ShipSnapshot,
@@ -32,9 +34,22 @@ export const PATHS = {
 
 const SHIP_CLASSES: ReadonlySet<string> = new Set<ShipClass>(['ship_xs', 'ship_s', 'ship_m', 'ship_l', 'ship_xl']);
 
+/** Only these statistics are used (cross-checks); everything else under <stats> is discarded on sight. */
+const USED_STATS: ReadonlySet<string> = new Set(['ships_owned', 'money_player']);
+
+/**
+ * Unit of `player@money` / `account@amount`. NOT CONFIRMED against the in-game UI of the same save,
+ * so values stay raw (`amountCents: null`). Evidence points to credits (docs/save-schema-x4-9.00.md).
+ * Change to 'credits' only after the PO confirms the UI value for an inspected save.
+ */
+export const PLAYER_MONEY_UNIT: MoneyUnit | 'unknown' = 'unknown';
+const PLAYER_MONEY_LIKELY_UNIT: MoneyUnit = 'credits';
+
 export interface ExtractorLimits {
   maxDepth: number;
   maxShips: number;
+  /** Max <patch> entries kept from info/patches (current + history). */
+  maxExtensions: number;
 }
 
 export interface ExtractionResult {
@@ -106,6 +121,9 @@ export class SaveExtractor {
         else if (name === 'game') this.#gameAttrs = attrs;
         else if (name === 'player') this.#playerAttrs = attrs;
       } else if (name === 'patch' && s[2] === 'patches') {
+        if (this.#patches.length + this.#patchHistory.length >= this.#limits.maxExtensions) {
+          throw new SaveReadError('LIMIT_EXCEEDED', `Mais extensões em info/patches que o limite (${this.#limits.maxExtensions}).`, { maxExtensions: this.#limits.maxExtensions });
+        }
         const ref: ExtensionRef = { id: attrs['extension'] ?? '', version: attrs['version'] ?? null };
         if (depth === 4) this.#patches.push(ref);
         else if (depth === 5 && s[3] === 'history') this.#patchHistory.push(ref);
@@ -131,7 +149,7 @@ export class SaveExtractor {
     if (top === 'stats' && depth === 3 && name === 'stat') {
       const id = attrs['id'];
       const value = attrs['value'];
-      if (id !== undefined && value !== undefined) this.#stats.set(id, value);
+      if (id !== undefined && value !== undefined && USED_STATS.has(id)) this.#stats.set(id, value);
     }
   }
 
@@ -225,6 +243,11 @@ export class SaveExtractor {
     const accountRaw = this.#accountAmount ?? null;
     fields['player.factionAccount'] = accountRaw === null ? { status: 'absent', sourcePath: PATHS.playerAccount } : { status: 'observed', sourcePath: PATHS.playerAccount };
     const factionAccount = this.#money(accountRaw, 'player.factionAccount');
+    const unitNote = 'valor bruto; unidade não confirmada na UI do jogo (provável: créditos); amountCents=null';
+    for (const f of ['player.money', 'player.factionAccount']) {
+      const r = fields[f];
+      if (r?.status === 'observed') fields[f] = { ...r, note: unitNote };
+    }
 
     fields['ships'] = { status: 'observed', sourcePath: PATHS.ships, note: 'naves com owner="player" em qualquer profundidade do universo (inclui naves atracadas)' };
     if (this.#badShipIds > 0) warnings.push(`${this.#badShipIds} nave(s) do jogador ignorada(s) por id ausente ou inválido`);
@@ -238,8 +261,8 @@ export class SaveExtractor {
 
     const crossChecks: CrossCheck[] = [
       this.#check('stats.ships_owned == ships.length', this.#stats.get('ships_owned') ?? null, String(this.#ships.length)),
-      this.#check('stats.money_player == player.money', this.#stats.get('money_player') ?? null, money?.amountCents ?? null),
-      this.#check('player.factionAccount == player.money', factionAccount?.amountCents ?? null, money?.amountCents ?? null),
+      this.#check('stats.money_player == player.money.raw', this.#stats.get('money_player') ?? null, money?.raw ?? null),
+      this.#check('player.factionAccount.raw == player.money.raw', factionAccount?.raw ?? null, money?.raw ?? null),
     ];
 
     return {
@@ -253,16 +276,21 @@ export class SaveExtractor {
     };
   }
 
-  #money(raw: string | null, field: string): MoneyValue | null {
+  #money(raw: string | null, field: string): MoneyObservation | null {
     if (raw === null) return null;
-    const cents = parseMoneyCents(raw);
-    if (cents === null) {
+    const exact = toInt64String(raw);
+    if (exact === null) {
       this.#warnings.push(`${field}: valor monetário não inteiro ou fora de int64: ${JSON.stringify(raw)}`);
       return null;
     }
-    // Unit is inferred: economylog prices were verified as cents against wares.xml, and
-    // player money uses the same account system. Not yet confirmed against the in-game UI.
-    return { amountCents: cents, unit: 'cents', unitConfidence: 'inferred' };
+    const unit = PLAYER_MONEY_UNIT as MoneyUnit | 'unknown';
+    if (unit === 'unknown') return { raw: exact, unit, likelyUnit: PLAYER_MONEY_LIKELY_UNIT, amountCents: null };
+    const amountCents = unit === 'credits' ? creditsToCents(exact) : exact;
+    if (amountCents === null) {
+      this.#warnings.push(`${field}: conversão para centavos excede int64: ${JSON.stringify(raw)}`);
+      return { raw: exact, unit, amountCents: null };
+    }
+    return { raw: exact, unit, amountCents };
   }
 
   #check(name: string, expected: string | null, actual: string | null): CrossCheck {

@@ -49,11 +49,11 @@ describe('ledger de referência: deduplicação, janelas sobrepostas e rollback'
   it('recarregar save marca como superseded tudo após o instante carregado e registra lacuna', () => {
     const l = new TradeLedger();
     l.ingest({ sessionId: 's1', source: 'extra-ui-api-tradelog', observedAt: '2026-01-01T00:00:00Z', trades: [at('1000'), at('2000'), at('3000')] });
-    const n = l.reload('s2', '1500');
+    const n = l.reload(base.campaignId, 's2', '1500');
     expect(n).toBe(2);
     expect(l.active().map((e) => e.gameTimeMs)).toEqual(['1000']);
     expect(l.entries().filter((e) => e.status === 'superseded').every((e) => e.supersededBy === 's2')).toBe(true);
-    expect(l.gaps()).toEqual([{ sessionId: 's2', fromGameTimeMs: '1500', toGameTimeMs: '3000', reason: 'reload' }]);
+    expect(l.gaps()).toEqual([{ campaignId: base.campaignId, sessionId: 's2', fromGameTimeMs: '1500', toGameTimeMs: '3000', reason: 'reload' }]);
     // New timeline: a different trade at 2500 and an indistinguishable one at 3000 (revived).
     const r = l.ingest({ sessionId: 's2', source: 'extra-ui-api-tradelog', observedAt: '2026-01-01T00:05:00Z', trades: [at('2500'), at('3000')] });
     expect(r).toEqual({ added: 1, duplicates: 0, revived: 1 });
@@ -78,7 +78,7 @@ describe('validação do contrato', () => {
     const good = ok.active()[0];
     expect(validateTradeEvent({ ...good, unitPriceCents: 5535 })).toContain('unitPriceCents: int64 decimal string required');
     expect(validateTradeEvent({ ...good, unitPriceCents: '55.35' })).toContain('unitPriceCents: int64 decimal string required');
-    expect(validateTradeEvent({ ...good, buyerId: 535298 })).toContain('buyerId: int64 decimal string or null required');
+    expect(validateTradeEvent({ ...good, buyerId: 535298 })).toContain('buyerId: uint64 decimal string (1..2^64-1) or null required');
     expect(validateTradeEvent({ ...good, quantity: '0' })).toContain('quantity: must be > 0');
     expect(validateTradeEvent({ ...good, source: 'chatgpt' })).toContain('source');
     expect(validateTradeEvent({ ...good, observedAt: 'ontem' })).toContain('observedAt: ISO 8601 required');

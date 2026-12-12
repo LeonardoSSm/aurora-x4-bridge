@@ -1,11 +1,11 @@
-import type { Int64String } from './primitives.js';
+import type { Int64String, UInt64IdString } from './primitives.js';
 
 /**
  * Snapshot contract: data read from a save file at one point in game time.
  * Snapshot data is never merged with live data in the same object; live events carry
  * their own contract (see trade.ts) and their own freshness.
  */
-export const SNAPSHOT_SCHEMA_VERSION = 'aurora-x4.snapshot/0.1' as const;
+export const SNAPSHOT_SCHEMA_VERSION = 'aurora-x4.snapshot/0.2' as const;
 export const CLI_RESULT_SCHEMA_VERSION = 'aurora-x4.cli-result/0.1' as const;
 
 /**
@@ -73,21 +73,28 @@ export interface CampaignMetadata {
   extensionHistory: ExtensionRef[];
 }
 
-export interface MoneyValue {
-  amountCents: Int64String;
-  unit: 'cents';
-  /**
-   * verified: unit checked against independent evidence;
-   * inferred: consistent with evidence but not confirmed against the in-game UI.
-   */
-  unitConfidence: 'verified' | 'inferred';
+export type MoneyUnit = 'credits' | 'cents';
+
+/**
+ * A monetary value as written in the save. Canonical cents exist only when the unit is confirmed:
+ * - unit 'unknown': `raw` is the exact integer from the file and `amountCents` is null. Nothing
+ *   downstream may treat `raw` as cents or credits;
+ * - unit 'credits' | 'cents': confirmed, `amountCents` is the canonical value (credits ×100 in BigInt).
+ * `likelyUnit` records the current hypothesis and its evidence lives in docs/save-schema-x4-9.00.md.
+ */
+export interface MoneyObservation {
+  /** Exact integer from the save, signed 64-bit decimal string. */
+  raw: Int64String;
+  unit: MoneyUnit | 'unknown';
+  likelyUnit?: MoneyUnit;
+  amountCents: Int64String | null;
 }
 
 export interface PlayerSnapshot {
   /** `savegame/info/player@money`. */
-  money: MoneyValue | null;
+  money: MoneyObservation | null;
   /** `faction[@id=player]/account@amount` inside `savegame/universe/factions`. */
-  factionAccount: MoneyValue | null;
+  factionAccount: MoneyObservation | null;
 }
 
 export type ShipClass = 'ship_xs' | 'ship_s' | 'ship_m' | 'ship_l' | 'ship_xl';
@@ -95,8 +102,8 @@ export type ShipClass = 'ship_xs' | 'ship_s' | 'ship_m' | 'ship_l' | 'ship_xl';
 export interface ShipSnapshot {
   /** Raw id as written in the save, e.g. `[0x25d7f]`. */
   rawId: string;
-  /** Same id as unsigned 64-bit decimal string. */
-  id: Int64String;
+  /** Same id as unsigned 64-bit decimal string (1..2^64-1). */
+  id: UInt64IdString;
   /** Ship id code such as `RWC-094`. */
   code: string | null;
   class: ShipClass;

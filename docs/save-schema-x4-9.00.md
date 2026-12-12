@@ -46,7 +46,7 @@ savegame
 | `freshness.gameTimeMs` | `savegame/info/game@time` | segundos decimais → ms inteiros, sem float |
 | `freshness.savedAt` | `savegame/info/save@date` | Unix seconds; bateu com o mtime do arquivo (8 s de diferença) |
 | `campaign.extensions` / `extensionHistory` | `savegame/info/patches/patch`, `…/history/patch` | |
-| `player.money` | `savegame/info/player@money` | inteiro; unidade: ver abaixo |
+| `player.money` | `savegame/info/player@money` | inteiro bruto; unidade não confirmada (ver abaixo) |
 | `player.factionAccount` | `universe/factions/faction[@id=player]/account@amount` | igual a `player@money` no save real |
 | `ships[]` | `universe//component[@owner=player][@class=ship_xs|s|m|l|xl]` | qualquer profundidade (inclui naves atracadas) |
 | `ships[].sectorMacro` | `component[@class=sector]@macro` mais próximo acima da nave | |
@@ -73,12 +73,33 @@ de `08.cat/08.dat` da instalação 9.00 (MD5 do recorte = MD5 do catálogo, `c0b
 
 Coerente com a Extra UI API, cujo autor documenta `price` em centavos no `GetEconomyTradeLog`.
 
-**`player@money`: centavos — inferido, não verificado contra a UI.** Evidências: mesmo valor de
-`faction[@id=player]/account@amount` e de `stat money_player`; entradas `economylog/entries[@type=money]` do
-mesmo sistema de contas batem com preço×quantidade em centavos (ex.: 980 × 5.494 ≈ 5.384.100).
-No save real, `money="17493046"` ⇒ **174.930,46 Cr** se a inferência estiver certa.
-**Homologação pendente:** o PO compara com o saldo exibido no jogo para esse quicksave.
-Enquanto isso o snapshot emite `unitConfidence: "inferred"`.
+**`player@money` / `account@amount`: unidade NÃO confirmada — provavelmente créditos.**
+
+> Correção (revisão de homologação, PR #2): a versão anterior deste documento inferiu **centavos**. Estava errado.
+> Preço de trade em centavos não prova a unidade do saldo.
+
+Evidências atuais, todas apontando para **créditos**:
+
+1. **Estatística do próprio save**: o `economylog` retém um subconjunto dos trades do jogador, com preço em
+   centavos verificado. Se `stat trade_value` também fosse centavos, esse subconjunto valeria dezenas de vezes
+   **mais** que o total — impossível. Em créditos, fica abaixo do total, como deve ser:
+
+   | quicksave | trades retidos / `trades_executed` | Σ `price × v` retido | `stat trade_value` | leitura em Cr | leitura em centavos |
+   | --- | --- | --- | --- | --- | --- |
+   | 1º (game time 116.882 s) | 675 / 711 | 3.432.890.040 ¢ = 34.328.900 Cr | 36.282.319 | retido = 94,6% do total ✔ | retido = 94× o total ✘ |
+   | 2º (game time 119.601 s) | 718 / 762 | 3.542.054.200 ¢ = 35.420.542 Cr (700 trades com naves) | 45.439.947 | retido = 77,9% do total ✔ | retido = 78× o total ✘ |
+
+   Logo `trade_value` está em **créditos**. Isso prova a unidade de `trade_value`, não a de `money_player`: que
+   `money_player` (mesmo bloco `stats`, igual a `player@money` e `account@amount`) use a mesma unidade é
+   **inferência**. A proporção exata não é usada como prova (no 2º save há estação e 18 trades fora das naves).
+2. **Aurora** (revisão do PR #2): em uma cópia anterior da campanha, `player@money = account@amount =
+   money_player = 25005109`, com capturas de tela próximas mostrando caixa na faixa de 23–26 milhões de Cr.
+
+Nos quicksaves inspecionados, `money="17493046"` e `money="18145258"` ⇒ provavelmente **17,5 e 18,1 milhões de Cr**.
+**Ainda não há comparação com a UI do mesmo save**, por isso o snapshot emite
+`{ raw, unit: "unknown", likelyUnit: "credits", amountCents: null }` e nada a jusante pode tratar `raw` como
+centavos. Quando o PO confirmar a UI de um save inspecionado, `PLAYER_MONEY_UNIT` passa a `'credits'` e
+`amountCents = raw × 100` via BigInt (`creditsToCents`, com verificação de estouro de int64).
 
 ## Trades no save (insumo do C01, não parseado no C00)
 
@@ -89,7 +110,8 @@ Enquanto isso o snapshot emite `unitConfidence: "inferred"`.
 ```
 
 Mapeamento proposto para o contrato `trade-event`: `time`→`gameTimeMs`, `ware`, `buyer`→`buyerId`, `seller`→`sellerId`,
-`price`→`unitPriceCents` (verificado), `v`→`quantity` (inferido: 980 = carga típica de minerador M; confirmar no C01).
+`price`→`unitPriceCents` (verificado), `v`→`quantity` (coerente: Σ `price × v` dos trades retidos fica abaixo de
+`stat trade_value` em créditos nos dois quicksaves; confirmar no C01).
 `b`/`bmax` têm semântica desconhecida (hipótese: estoque do comprador / máximo) e **não** entram no contrato.
 Não há identificador de transação: daí a regra de `occurrence` em `docs/contracts/trade-event.md`.
 

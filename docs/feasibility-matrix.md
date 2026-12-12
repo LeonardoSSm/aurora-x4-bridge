@@ -12,7 +12,7 @@ sem mods/workshop instalados. Pesquisa nas páginas oficiais dos mods em 2026-12
 | --- | --- | --- | --- | --- |
 | 1 | Ler save `.xml.gz` e `.xml` em streaming, sem mod | **Verificado** | save real 558 MB XML: ~8 s, resultado idêntico gz/xml, heap V8 limitado a 48 MB | — |
 | 2 | Metadados: versão, build, tempo de jogo, `modified`, extensões | **Verificado** | `modified=false`, versão 900, 5 DLCs, `gameTimeMs` | — |
-| 3 | Caixa do jogador | **Verificado** (valor) / **Hipótese forte** (unidade) | `player@money` = conta da facção = `stat money_player` | PO confirma 174.930,46 Cr na UI |
+| 3 | Caixa do jogador | **Verificado** (valor bruto) / **Não confirmado** (unidade; provável créditos) | `player@money` = conta da facção = `stat money_player` (2 quicksaves); `stat trade_value` em Cr por ordem de grandeza (ver schema); evidência da Aurora (25005109 ↔ ~25 mi Cr) | PO compara `raw` com a UI do mesmo save; até lá `amountCents=null` |
 | 4 | Naves do jogador | **Verificado** | 12 naves = `stat ships_owned` 12 | — |
 | 5 | Histórico de trades no save (`economylog`) | **Verificado** (path e unidade de preço) | 1.845.500 entradas `log`; preço ×100 de `wares.xml` | parser incremental (C01); semântica de `v`, `b`, `bmax` |
 | 6 | Estações / construção (Nexus Industrial) | **Hipótese** | 1 `station` do jogador + `stations_owned=0` | C01 |

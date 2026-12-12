@@ -1,4 +1,4 @@
-# Saída da CLI — `aurora-x4.cli-result/0.1` e `aurora-x4.snapshot/0.1`
+# Saída da CLI — `aurora-x4.cli-result/0.1` e `aurora-x4.snapshot/0.2`
 
 A CLI escreve **um único objeto JSON** em stdout. Nada é gravado em disco.
 
@@ -12,7 +12,7 @@ e `durationMs` variam por execução e foram elididos; listas abreviadas):
   "schemaVersion": "aurora-x4.cli-result/0.1",
   "ok": true,
   "snapshot": {
-    "schemaVersion": "aurora-x4.snapshot/0.1",
+    "schemaVersion": "aurora-x4.snapshot/0.2",
     "kind": "snapshot",
     "provenance": {
       "source": "save-file",
@@ -30,19 +30,22 @@ e `durationMs` variam por execução e foram elididos; listas abreviadas):
       "extensionHistory": [{ "id": "ego_dlc_split", "version": "900" }, { "id": "ego_dlc_boron", "version": "900" }]
     },
     "player": {
-      "money": { "amountCents": "123456789", "unit": "cents", "unitConfidence": "inferred" },
-      "factionAccount": { "amountCents": "123456789", "unit": "cents", "unitConfidence": "inferred" }
+      "money": { "raw": "123456789", "unit": "unknown", "likelyUnit": "credits", "amountCents": null },
+      "factionAccount": { "raw": "123456789", "unit": "unknown", "likelyUnit": "credits", "amountCents": null }
     },
     "ships": [
       { "rawId": "[0x25d7f]", "id": "155007", "code": "FIX-001", "class": "ship_m", "macro": "ship_arg_m_miner_solid_01_a_macro", "name": "Aurora Miner 01", "sectorMacro": "cluster_01_sector001_macro" }
     ],
     "fields": {
       "campaign.modified": { "status": "observed", "sourcePath": "savegame/info/game@modified" },
+      "player.money": { "status": "observed", "sourcePath": "savegame/info/player@money", "note": "valor bruto; unidade não confirmada na UI do jogo (provável: créditos); amountCents=null" },
       "player.name": { "status": "unsupported", "sourcePath": "savegame/info/player@name", "note": "omitido por privacidade" },
       "trades": { "status": "unsupported", "sourcePath": "savegame/economylog/entries[@type=trade]/log", "note": "path verificado; parser incremental é C01" }
     },
     "crossChecks": [
-      { "name": "stats.ships_owned == ships.length", "expected": "4", "actual": "4", "ok": true }
+      { "name": "stats.ships_owned == ships.length", "expected": "4", "actual": "4", "ok": true },
+      { "name": "stats.money_player == player.money.raw", "expected": "123456789", "actual": "123456789", "ok": true },
+      { "name": "player.factionAccount.raw == player.money.raw", "expected": "123456789", "actual": "123456789", "ok": true }
     ],
     "warnings": []
   }
@@ -53,7 +56,11 @@ e `durationMs` variam por execução e foram elididos; listas abreviadas):
 
 - **Nunca há valor inventado.** Ausente no arquivo ⇒ `null` e `fields[x].status = "absent"`. Não extraído por
   esta versão ⇒ `"unsupported"`. Valor com formato inesperado ⇒ `null` + entrada em `warnings`.
-- Inteiros de 64 bits e dinheiro: strings decimais. Dinheiro em centavos.
+- Inteiros de 64 bits e dinheiro: strings decimais. IDs de objeto: uint64 canônico (1..2^64-1).
+- **Saldo do jogador (`player.money`, `player.factionAccount`)**: `raw` é o inteiro exato do save. Enquanto a
+  unidade não for confirmada na UI do jogo, `unit = "unknown"`, `likelyUnit = "credits"` e `amountCents = null`;
+  nenhum consumidor deve tratar `raw` como centavos. Confirmada a unidade, `amountCents` é o valor canônico em
+  centavos (créditos ×100 em BigInt). Mudança de forma em relação a `snapshot/0.1` (que rotulava centavos por engano).
 - `crossChecks`: comparações com estatísticas do próprio jogo; `ok: null` quando um lado falta.
 - Privacidade: caminho completo, nome do jogador e nome do save não são emitidos. Nomes de naves são emitidos
   (dado da campanha, útil para o caso de uso) e ficam locais.

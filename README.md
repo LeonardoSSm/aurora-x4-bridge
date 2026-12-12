@@ -9,7 +9,8 @@ Ciclo atual: **C00 — fundação técnica e prova de viabilidade** (issue #1).
 ## O que funciona hoje
 
 `aurora-x4-collector snapshot` lê um save `.xml` ou `.xml.gz` em streaming e imprime um JSON com:
-versão/build, tempo de jogo, indicador `modified`, extensões, caixa do jogador (centavos), naves do jogador
+versão/build, tempo de jogo, indicador `modified`, extensões, caixa do jogador (valor bruto; unidade ainda não
+confirmada na UI, provavelmente créditos), naves do jogador
 (id, código, classe, macro, setor) e cross-checks contra as estatísticas do próprio jogo.
 Campos ausentes são `null`; o que não é extraído aparece como `unsupported`. Formato: `docs/contracts/snapshot.md`.
 
