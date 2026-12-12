@@ -1,10 +1,21 @@
 # ADR 0007 — Leitura concorrente segura do save
 
-- **Status:** proposto (C01, issue #3) · **Data:** 2026-12-12
+- **Status:** **aceito com restrição** (C01, issue #3; homologação da Aurora no PR #4) · **Data:** 2026-12-12
+
+## Restrição de uso (homologação)
+
+- Homologado **somente para uso offline sobre cópias estáveis**: cópia feita com o jogo fechado, ou save que o jogo
+  não usa mais.
+- **Não homologado** para leitura direta ou automática de saves ativos (quicksave, autosave) no Windows. O
+  `EPERM` em rename sobre arquivo aberto pode interferir no salvamento do jogo, e reduzir a janela não elimina o
+  risco. Este ADR não afirma que o jogo nunca espera pelo arquivo.
+- Até o C02 validar uma estratégia que não bloqueie o jogo, em campanha descartável e com autorização expressa do
+  PO, nenhuma leitura de saves ativos é automatizada.
+- O desvio do R1 (abaixo) foi aceito exclusivamente para o escopo offline.
 
 ## Contexto
 
-O caso de uso é ler o quicksave/autosave enquanto o X4 está aberto. O jogo pode regravar o arquivo a qualquer
+O caso de uso proposto era ler o quicksave/autosave enquanto o X4 está aberto (não homologado; ver a restrição acima). O jogo pode regravar o arquivo a qualquer
 momento. Na máquina de teste, o quicksave foi regravado às 15:02 e às 16:02 com o jogo em execução.
 
 Riscos:
@@ -50,16 +61,17 @@ O parse leva cerca de 11 s em um save real de 558 MB descompactados.
 4. **Retentativa na CLI.** Só para os dois códigos acima: `--retries` (padrão 2, máximo 20) e `--retry-delay-ms`
    (padrão 1500). O resultado informa `attempts` e, em `retried`, cada tentativa descartada com o seu erro. A
    biblioteca nunca repete por conta própria.
-5. **Sem cópia em disco e sem lock.** O leitor nunca cria arquivos. A recomendação do C00 de ler uma cópia
-   continua válida para quem quer risco zero, mas deixa de ser necessária para a consistência.
+5. **O leitor não cria cópia em disco nem pede lock.** Ele nunca cria arquivos. A cópia estável é feita fora do
+   leitor, e é **obrigatória** para uso: as duas fases garantem a consistência do resultado, não a segurança do
+   save do jogo.
 
 ## Consequências
 
 - O RSS cresce com o tamanho do arquivo compactado: mais cerca de 66 MB em um save real. Por isso `maxFileBytes`
   caiu para 512 MiB por padrão.
 - **Risco residual (Windows):** durante a fase de leitura, menos de 1 s, um *rename* do jogo sobre o save ainda
-  recebe `EPERM`. Uma gravação no lugar não é afetada. Como o X4 grava não foi verificado; isso fica para o
-  protocolo do C02. Um teste documenta o comportamento por SO: no Windows `EPERM`, no POSIX a troca é detectada.
+  recebe `EPERM`. Reduzir a janela não elimina o risco. Uma gravação no lugar não é afetada. Como o X4 grava não
+  foi verificado; isso fica para o protocolo do C02. Por isso o uso fica restrito a cópias estáveis. Um teste documenta o comportamento por SO: no Windows `EPERM`, no POSIX a troca é detectada.
 - **Limite da detecção:** uma regravação que preserve tamanho, mtime e ctime ao nanossegundo, sem trocar o id do
   arquivo, não seria detectada. Isso exige manipulação deliberada de timestamps; o jogo não tem motivo para isso.
   O sha256 dos bytes lidos é emitido na proveniência.

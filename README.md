@@ -1,10 +1,11 @@
 # Aurora X4 Bridge
 
 Ponte **local e somente leitura** entre X4: Foundations e agentes de IA.
-Ciclo atual: **C01 — extração econômica, receita por nave, estações e leitura concorrente segura** (issue #3).
-C00 (fundação técnica, issue #1) homologado e integrado.
+C01 (extração econômica, receita por nave e estações, issue #3) homologado **para uso offline sobre cópias estáveis**.
+C00 (fundação técnica, issue #1) homologado e integrado. Próximo: C02 (logs do jogo e protocolo de leitura
+concorrente), em definição.
 
-> Estado: leitura offline verificada em saves reais 9.00, inclusive com o jogo aberto; live **não** implementado nem testado
+> Estado: leitura offline verificada em **cópias** de saves reais 9.00; live **não** implementado nem testado
 > (ver `docs/feasibility-matrix.md`). Nada aqui escreve na campanha.
 
 ## O que funciona hoje
@@ -20,8 +21,12 @@ C00 (fundação técnica, issue #1) homologado e integrado.
 - opcionalmente, a lista de trades no formato do contrato `trade-event`;
 - cross-checks contra as estatísticas do próprio jogo.
 
-**Receita bruta não é lucro.** O leitor pode rodar com o jogo aberto: se o save mudar durante a leitura, o
-resultado é descartado e a leitura é repetida (`docs/adr/0007-leitura-concorrente-do-save.md`).
+**Receita bruta não é lucro.** É o valor bruto dos trades na janela que o jogo retém, não a receita histórica
+completa, atribuído aos ativos identificáveis no save.
+
+**Leia sempre uma cópia estável:** feita com o jogo fechado, ou de um save que o jogo não usa mais. Não aponte o
+leitor para o quicksave ou autosave ativo. No Windows, um arquivo aberto pelo leitor pode fazer o save do jogo
+falhar (`docs/adr/0007-leitura-concorrente-do-save.md`).
 Campos ausentes são `null`; o que não é extraído aparece como `unsupported`. Formato: `docs/contracts/snapshot.md`.
 
 ## Setup
@@ -41,18 +46,26 @@ pnpm build
 node apps/collector/dist/cli.js snapshot --save fixtures/synthetic-save.xml --pretty
 ```
 
-Com um save real (o caminho é sempre explícito; recomenda-se restringir a pasta):
+Com um save real: **feche o jogo**, copie o save para uma pasta de trabalho e leia só a cópia. A própria cópia
+lê o original, por isso também é feita com o jogo fechado. O caminho é sempre explícito, e `--allow-root` restringe
+a leitura à pasta de trabalho.
 
 ```powershell
-node apps/collector/dist/cli.js snapshot `
-  --save "$env:USERPROFILE\Documents\Egosoft\X4\<steamid>\save\quicksave.xml.gz" `
-  --allow-root "$env:USERPROFILE\Documents\Egosoft\X4\<steamid>\save" --pretty
+# Com o X4 fechado. <steamid> e save_001 são exemplos.
+$work = "$env:USERPROFILE\aurora-x4-work"
+New-Item -ItemType Directory -Force $work | Out-Null
+Copy-Item "$env:USERPROFILE\Documents\Egosoft\X4\<steamid>\save\save_001.xml.gz" "$work\save_001.xml.gz"
+node apps/collector/dist/cli.js snapshot --save "$work\save_001.xml.gz" --allow-root $work --pretty
 ```
 
-Concorrência: o leitor abre o arquivo só para leitura e sem lock. Ele copia os bytes para memória em menos de 1 s
-e fecha o arquivo antes de parsear. A identidade do arquivo é verificada antes e depois da leitura.
-Risco residual no Windows: se o jogo substituir o save por *rename* exatamente nesse instante, o rename do jogo
-falha (ADR 0007). Para risco zero, leia uma cópia.
+Concorrência: o leitor abre o arquivo só para leitura, sem lock explícito, copia os bytes para memória e fecha o
+arquivo antes de parsear. A identidade do arquivo é verificada antes e depois; se mudar, o resultado é descartado
+e a leitura é repetida. Isso protege a **consistência do resultado**, não o save do jogo.
+
+No Windows, substituir por *rename* um arquivo que está aberto falha com `EPERM`. Encurtar a janela de leitura
+não elimina esse risco, e este projeto não afirma que o jogo nunca espera pelo arquivo. A leitura direta ou
+automática de saves ativos **não é homologada**. Uma estratégia que não bloqueie o jogo será validada no C02, em
+campanha descartável e com autorização expressa do PO (ADR 0007).
 
 Opções:
 
@@ -96,8 +109,8 @@ docs/                   arquitetura, ADRs, schema observado, contratos, viabilid
 | Ciclo | Escopo | Estado |
 | --- | --- | --- |
 | C00 | pesquisa, arquitetura, PoC | **homologado** |
-| C01 | economia e receita por nave, estações, leitura concorrente segura (coleta de logs proposta para o C02) | **em homologação** |
-| C02 | telemetria live via adaptador opcional Extra UI API / Lua Log API | depende do protocolo live |
+| C01 | economia e receita por nave, estações, leitura consistente do save (coleta de logs transferida para o C02) | **homologado** (offline, cópias estáveis) |
+| C02 | logs do jogo (ingestão incremental), adaptador opcional Extra UI API / Lua Log API, protocolo de leitura concorrente | em definição; testes no jogo só com autorização do PO |
 | C03 | persistência SQLite e inteligência econômica | — |
 | C04 | API REST NestJS e MCP (loopback) | — |
 | C05 | geração/validação de planos industriais XML | — |

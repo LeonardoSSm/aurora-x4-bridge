@@ -80,3 +80,6 @@ O leitor externo fará tail do arquivo com fallback por polling (lição do X4 L
 
 Polling somente leitura de novos autosaves/quicksaves → `save-reader` → `economylog` (C01). Freshness = intervalo
 de autosave configurado no jogo. Não altera a campanha.
+
+**Suspenso** até o C02 validar uma estratégia que não bloqueie o jogo (ADR 0007): no Windows, ler um save ativo
+pode interferir no salvamento. Até lá, só cópias estáveis.

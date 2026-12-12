@@ -16,7 +16,7 @@ sem mods/workshop instalados. Pesquisa nas páginas oficiais dos mods em 2026-12
 | 4 | Naves do jogador | **Verificado** | 12 naves = `stat ships_owned` 12 | — |
 | 5 | Histórico de trades no save (`economylog`) e receita bruta por nave | **Verificado (C01)** | 718/718 (675/675) trades vinculados ao log `money`; 711 (668) creditados com delta conhecido; variação de saldo = `price × v`, exata ou truncada, sem exceção; 0 ativos fora da tolerância de 99¢/trade creditado | `b`/`bmax` desconhecidos; janela limitada pelo jogo |
 | 6 | Estações / construção | **Verificado (C01)** | módulos, plano e buildstorage nos 2 saves; canteiro de obras (`state=construction`) explica `stations_owned=0` no 1º save | ware de produção por módulo não deduzido |
-| 7 | Near-live sem mod: ler o save com o jogo aberto | **Verificado (parcial, C01)** | identidade do arquivo antes e depois, retentativa, parse com o arquivo fechado; testes de concorrência; saves reais lidos em cerca de 11 s | **não** testado contra uma regravação real do X4 durante a leitura; como o X4 grava (no lugar ou rename) é desconhecido (ADR 0007) |
+| 7 | Near-live sem mod: ler o save com o jogo aberto | **Consistência do resultado verificada (C01); leitura de saves ativos não homologada** | identidade do arquivo antes e depois, retentativa, parse com o arquivo fechado; testes de concorrência; cópias de saves reais lidas em cerca de 11 s | no Windows, rename sobre arquivo aberto dá `EPERM` e pode interferir no save do jogo; reduzir a janela não elimina o risco; como o X4 grava é desconhecido; **não** testado contra uma regravação real. Uso homologado: cópias estáveis. Estratégia sem bloqueio a validar no C02, em campanha descartável, com autorização do PO (ADR 0007) |
 | 8 | Log do jogo vanilla (`-logfile`) | **Pesquisado** | X4 Log Watcher (Nexus 1669) exige "command line switches" para gerar log | testar local (protocolo T1) |
 | 9 | Lua Log API 1.01 | **Pesquisado** | Nexus 2473 / Workshop 3823580916, ChemODun, atualizado 2026-11-17. Só escreve linhas `[UI     ] t [INFO   ] …` no log do jogo; linha ≤ ~8000 chars; testada pelo autor em 8.00/9.00; **requer Protected UI Mode desativado** | não instalado; protocolo T3 |
 | 10 | Extra UI API 1.05 — `GetEconomyTradeLog`, `Available()` | **Pesquisado** | Nexus 2602 / Workshop 3839783822, ChemODun, 2026-11-22. Preço unitário em centavos; buyer/seller como número (0 = sem objeto); histórico limitado, load descarta parte; janela por tempo barata; verificado pelo autor em 9.00 Steam; falha fechada em build desconhecido; requer Lua Log API ≥1.00 e Protected UI off | não instalado; protocolo T4 |
@@ -48,7 +48,10 @@ Recomendação: C01 (offline) segue sem dependência do live; C02 só após o pr
 
 - **Receita bruta por nave e estações:** extraídas e conferidas contra dados independentes do próprio save
   (log `money` × log `trade`, stats).
-- **Leitura com o jogo aberto:** segura quanto à consistência do resultado. Resta um risco de menos de 1 s para o
-  save do jogo no Windows, se o jogo usar rename; não verificado.
+- **Leitura concorrente:** o resultado é consistente (mudança detectada, resultado descartado). Isso não protege o
+  save do jogo: no Windows, um rename sobre arquivo aberto falha, e reduzir a janela não elimina o risco.
+  **Homologado só para cópias estáveis** (jogo fechado ou save que o jogo não usa mais). Ler ou automatizar a
+  leitura de saves ativos fica proibido até o C02 validar uma estratégia sem bloqueio, em campanha descartável e
+  com autorização do PO.
 - **Unidade do saldo:** a decisão de ativar `amountCents` está com a Aurora/PO.
 - **Coleta de logs do jogo:** fora do C01, proposta para o C02 junto com o protocolo live.

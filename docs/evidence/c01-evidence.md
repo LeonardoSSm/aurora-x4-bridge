@@ -233,3 +233,11 @@ entre gravação no lugar, `ReplaceFile` e *tunneling*: como o X4 grava continua
 ## 7. Instalação limpa e CI
 
 Ver o PR do C01: resultado da instalação limpa local e dos 4 jobs do CI no commit submetido.
+
+## 8. Homologação
+
+A Aurora homologou o C01 no PR #4 (head `a55198b`, CI run 49017423656) **para uso offline sobre cópias estáveis**.
+Leitura direta ou automática de saves ativos no Windows não é homologada. Os ajustes documentais exigidos (README,
+ADR 0007 aceito com restrição, matriz, e por coerência a ajuda da CLI, ADR 0002 e o fallback do protocolo live)
+estão no commit seguinte, sem mudança funcional. Os números de testes, mutações e cross-checks desta evidência foram
+produzidos pelo executor; a homologação não os reexecutou.

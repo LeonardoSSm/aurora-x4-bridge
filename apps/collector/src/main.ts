@@ -28,8 +28,10 @@ Opções:
 
 Saída: um único objeto JSON em stdout (schema ${CLI_RESULT_SCHEMA_VERSION}).
 Códigos de saída: 0 sucesso; 2 uso/caminho inválido; 3 arquivo inválido, alterado durante a leitura ou limite excedido; 1 erro interno.
-O save nunca é modificado nem travado: o arquivo é aberto apenas para leitura e nada é gravado em disco.
-Pode ser lido com o jogo aberto: se o jogo regravar o save durante a leitura, o resultado é descartado e a leitura é repetida.`;
+O save nunca é modificado: o arquivo é aberto apenas para leitura, sem lock explícito, e nada é gravado em disco.
+Leia uma cópia estável (feita com o jogo fechado, ou de um save que o jogo não usa mais), nunca o quicksave/autosave
+ativo: no Windows, um arquivo aberto pelo leitor pode fazer o save do jogo falhar. Se o arquivo mudar durante a
+leitura, o resultado é descartado e a leitura é repetida.`;
 
 const INPUT_ERRORS: ReadonlySet<ErrorCode> = new Set<ErrorCode>(['USAGE', 'PATH_NOT_AUTHORIZED', 'NOT_FOUND', 'NOT_A_FILE', 'UNSUPPORTED_EXTENSION']);
 const RETRYABLE: ReadonlySet<ErrorCode> = new Set<ErrorCode>(['SAVE_CHANGED_DURING_READ', 'SAVE_UNSTABLE']);
