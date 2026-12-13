@@ -295,3 +295,21 @@ da versão anterior:
 
 **Nada foi executado:** nenhuma extensão instalada, nenhum parâmetro de jogo, nenhum log real aberto, nenhum save
 ativo lido. O C02.2 aguarda a autorização expressa do PO.
+
+### 10.1 Aprovação do protocolo e autorização
+
+- **Autorização do PO:** issue #5, comentário 7662366635. Ela cobre instalação experimental das dependências,
+  configuração do jogo, R1/R7/R9 e telemetria real em campanha descartável ou separada.
+- **Aprovação da Aurora** (PR #7): **opção 3** (fases 0 a 6 e R1.6), condicionada aos gates técnicos.
+
+Ajustes pedidos e incorporados ao protocolo:
+
+- isolamento A, ou B com isolamento efetivo; C não aprovada; nada de mover saves principais ou alterar as
+  sincronizações da conta principal sem confirmação específica;
+- campanha nova em todas as fases;
+- R9 com linha de base sem leitor e amostra de durações; cópia de arquivo ativo só como exceção experimental na
+  campanha descartável; sem Volume Shadow Copy e sem privilégio de administrador;
+- R1.6 depois da fase 4 e antes da remoção, com PR de transporte e sonda revisado antes;
+- gate de licença e inspeção dos artefatos;
+- `modified` por fase;
+- restauração final obrigatória em qualquer desfecho (achado P2 do Codex no PR #7).
